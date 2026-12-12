@@ -1,5 +1,7 @@
 # NIFTY SMC57 — terminal-only workspace
 
+SMC59 is available with `--profile SMC59` in both backtest and live. Its persistent-channel structural pullback veto runs after SMC57 and SMC58 in the same `strategy_filters.py`; SMC58 remains the default. December-only integration validation passed: SMC59 and SMC58 both produce 19 entries, 12 winners, 7 losses and +747.05 points, with all retained trades identical. Signal-time prefix features and targeted live/restart parity passed. No four-year SMC59 run was performed.
+
 Default profile: **SMC58_MAJOR_RANGE_PROTECTION**. SMC58 includes SMC57 consolidation protection. The following four-year figures describe the validated SMC57 baseline. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
 
 Backtest and live share `backtest/strategy_filters.py`. It contains SMC57 `ConsolidationGate` and SMC58 `MajorRangeGate`; future filters belong in this same module. SMC57 preserves all SMC56 entry, priority, switching and trade-management conditions. Its gate runs only for an otherwise-qualified fresh entry while flat and outside the daily lock. It uses completed candles, resets per session, and live reconstructs the lock by replaying completed session history after restart. Block and release events print to the terminal. No broker orders are enabled.

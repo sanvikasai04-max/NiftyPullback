@@ -8,7 +8,7 @@ import backtest as e
 
 def december_task(task):
     day,g,previous=task
-    results={p:e.run_session(day,g,previous,p) for p in ('SMC56','SMC57','SMC58')}
+    results={p:e.run_session(day,g,previous,p) for p in ('SMC56','SMC57','SMC58','SMC59')}
     key=lambda r:tuple(r[k] for k in ('date','signal_time','entry_time','side','setup'))
     baseline={key(r):r for r in results['SMC56'][0]}
     for profile,(trades,audit) in results.items():
@@ -21,17 +21,28 @@ def december_task(task):
                 assert math.isclose(a,b,rel_tol=0,abs_tol=1e-6) if isinstance(a,(int,float)) else a==b,(day,profile,k,field)
     # Every SMC58 retained trade must also be an unchanged SMC57 trade.
     assert {key(r) for r in results['SMC58'][0]} <= {key(r) for r in results['SMC57'][0]}
+    assert results['SMC59'][0]==results['SMC58'][0],(day,'SMC59 retained trade mismatch')
+    from strategy_filters import smc59_structure, smc59_features
+    d,rows=e.prepare_candidates(day,g,previous,'SMC59')
+    hist=smc59_structure(d[1],d[2],d[3])
+    for r in rows:
+        if not r['qualified']:continue
+        i=d[-1][r['signal_time']]
+        prefix_hist=smc59_structure(d[1][:i+1],d[2][:i+1],d[3][:i+1])
+        assert hist[i]==prefix_hist[i],(day,r['signal_time'],'channel lookahead')
+        prefix=tuple(v[:i+1] for v in d[:5])+(d[-1],)
+        assert smc59_features(r,d,hist)==smc59_features(r,prefix,prefix_hist),(day,r['signal_time'],'feature lookahead')
     return results
 
 def december():
     import importlib.util
     tasks,_=e.sessions(sorted((e.ROOT/'data').glob('NIFTY_*_1min.csv')),year=2026,month=12,use_packaged_coverage=True)
-    totals={p:[] for p in ('SMC56','SMC57','SMC58')}
+    totals={p:[] for p in ('SMC56','SMC57','SMC58','SMC59')}
     with ProcessPoolExecutor(max_workers=4,mp_context=mp.get_context('spawn')) as pool:
         for task,result in zip(tasks,pool.map(december_task,tasks)):
             for p,(rows,audit) in result.items():totals[p].extend(rows)
             print(task[0],{p:round(sum(r['net'] for r in result[p][0]),2) for p in totals},flush=True)
-    targets={'SMC56':(22,12,10,695.40),'SMC57':(20,12,8,730.45),'SMC58':(19,12,7,747.05)}
+    targets={'SMC56':(22,12,10,695.40),'SMC57':(20,12,8,730.45),'SMC58':(19,12,7,747.05),'SMC59':(19,12,7,747.05)}
     for p,rows in totals.items():
         actual=(len(rows),sum(r['net']>0 for r in rows),sum(r['net']<0 for r in rows),round(sum(r['net'] for r in rows),2))
         assert actual==targets[p],(p,actual)
@@ -56,7 +67,7 @@ def december():
             expected=[dict(action='EXIT',**live.clean(r)) for r in trades if r['exit_time']==stamp]
             expected += [dict(action='BUY_OPTION',**live.clean(r)) for r in audit if r['entry_time']==stamp and r['decision'] in ('ENTER','SWITCH')]
             assert first['actions']==expected,(day,profile,'replay parity')
-            if profile=='SMC58':assert first['actions']==[] and first['position'] is None
+            if profile in ('SMC58','SMC59'):assert first['actions']==[] and first['position'] is None
     print('DECEMBER PASS: exact removed losses; zero new entries or changed retained trades; live/restart parity passed.',flush=True)
 
 def compare(task):

@@ -1,5 +1,13 @@
 # Shared SMC57/SMC58 filter validation
 
+## SMC59 December-only integration
+
+Implemented the supplied `smc59_structure`, `smc59_metrics`, `smc59_features` and `StructuralPullbackGate` inside the existing `strategy_filters.py`, retaining the supplied veto thresholds. Channels use confirmed k=10 pivots, four alternating pivots, projected boundaries and two-close buffered invalidation, without a time expiry. Signal risk uses the completed signal close. The gate chains MajorRangeGate first and uses only an in-memory session feature mapping. Replay placement, entry generation, SL, exits, switching and daily lock are unchanged. SMC59 is selectable by both CLIs; SMC58 remains the default.
+
+`python -B backtest/validate_smc57.py --december` passed across all nine December 2026 sessions and all four SMC profiles. SMC59 equals SMC58: 19 entries, 12 winners, 7 losses, +747.05 points; all 19 trades are identical. Full-session channel state and feature values matched completed signal-time prefixes for every otherwise-qualified candidate tested. Live adapter actions matched shared prefix replay at December 1 13:52 and December 2 11:56, and independent repeated adapter evaluations reconstructed identical state; SMC59 generated no entry at either timestamp. Short startup prefixes are handled by the supplied fewer-than-21-bars safeguard.
+
+Only December was replayed. The supplied SMC59 four-year target (1,616 entries, 486 winners, 1,130 losses, +16,016.48) and June/August loss removals were not independently verified during this integration. No result files or caches were generated.
+
 ## December-only SMC58 integration check
 
 The filters now reside in `backtest/strategy_filters.py`. Existing SMC57 implementation and terminal logging are preserved. The supplied original and consolidated SMC58 sources were compared structurally: `pivots()`, `features()` and `MajorRangeGate` match exactly. The redundant production consolidation module is removed; there is no separate major-range module. Both live and backtest select the gate through the shared `run_session()`. Gate invocation, daily lock, position switching, candidate priorities, SL and exits are unchanged.
