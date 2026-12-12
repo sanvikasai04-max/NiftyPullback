@@ -6,7 +6,7 @@ The filters now reside in `backtest/strategy_filters.py`. Existing SMC57 impleme
 
 Fresh December 2026 comparison passed: SMC56 22 entries, 12 winners, 10 losses, +695.40 points; SMC57 20 entries, 12 winners, 8 losses, +730.45; SMC58 19 entries, 12 winners, 7 losses, +747.05. Exactly three SMC56 losses are absent in SMC58: December 1 13:51 DOUBLE PE (-15.30), December 2 11:55 RANGE PE (-16.60), December 4 12:36 SWEEP_MSS_FVG CE (-19.75). All 12 December winners and all retained trade fields are unchanged, with zero replacement entries or new losses. Live adapter actions matched shared prefix replay for all three profiles at December 1 13:52 and December 2 11:56; repeated independent adapter calls reconstructed identical session state. SMC58 generated no entry at either timestamp.
 
-Command: `python -B backtest/validate_smc57.py --december`. Validation reads raw OHLC afresh and writes no report, trade, cache or bytecode files. Only December was replayed for this integration, as requested. The supplied four-year SMC58 result (+15,973.28, 486 winners, 1,133 losses) was not independently rerun here. SMC58 is selectable; SMC57 remains the default.
+Command: `python -B backtest/validate_smc57.py --december`. Validation reads raw OHLC afresh and writes no report, trade, cache or bytecode files. Only December was replayed for this integration, as requested. The supplied four-year SMC58 result (+15,973.28, 486 winners, 1,133 losses) was not independently rerun here. SMC58 is now the shared backtest/live default; SMC57 remains selectable. This default change was verified with December-only replay.
 
 ## Earlier four-year SMC57 validation
 
@@ -16,7 +16,7 @@ December 2026 passed: 20 entries, 12 winners, 8 losses, +730.45 points. December
 
 The supplied `SMC57_consolidation_lock.patch` is the reference. Windows: 25/40/60/90 completed minutes; boundaries are detrended by linear close slope, with alternating independent visits spaced at least three bars. Setup groups: DOUBLE, SWEEP_MSS_FVG and SWEEP_MSS_OB use A (two matching windows); REVERSAL_PULLBACK_RELEASE uses B (two); SMC_NEW_FVG uses C (one). A/B/C require at least four visits and width/mean prior ten-bar range >=2; efficiency limits .25/.15/.10, drift .85/.60/.40, breakout .25/.25/.10, and room ranges [-.10,.25]/[-.10,.25]/[-.10,.20]. Other setups cannot activate a lock. An active lock blocks all fresh entries until two consecutive completed closes exceed the projected boundary on the same side by half the activation ten-bar mean range. Activation and release are evaluated only at eligible flat-entry attempts, as in the reference.
 
-SMC57 is now the default in backtest and live. SMC56 remains explicitly selectable. `python -B backtest/validate_smc57.py` reads the raw CSVs afresh, compares in memory and prints acceptance results without saved trades, reports or caches. Historical results are not a guarantee of future performance.
+SMC57 was the default when this earlier four-year validation was performed. SMC56 remains explicitly selectable. `python -B backtest/validate_smc57.py` reads the raw CSVs afresh, compares in memory and prints acceptance results without saved trades, reports or caches. Historical results are not a guarantee of future performance.
 
 ## Preserved SMC56 baseline
 

@@ -1,12 +1,12 @@
 # NIFTY SMC57 — terminal-only workspace
 
-Default profile: **SMC57_CONSOLIDATION_LOCK**. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
+Default profile: **SMC58_MAJOR_RANGE_PROTECTION**. SMC58 includes SMC57 consolidation protection. The following four-year figures describe the validated SMC57 baseline. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
 
 Backtest and live share `backtest/strategy_filters.py`. It contains SMC57 `ConsolidationGate` and SMC58 `MajorRangeGate`; future filters belong in this same module. SMC57 preserves all SMC56 entry, priority, switching and trade-management conditions. Its gate runs only for an otherwise-qualified fresh entry while flat and outside the daily lock. It uses completed candles, resets per session, and live reconstructs the lock by replaying completed session history after restart. Block and release events print to the terminal. No broker orders are enabled.
 
-SMC58 runs consolidation protection first, then the supplied major swing range rejection. Select it in either CLI with `--profile SMC58`; CORE, SMC56 and SMC57 remain available. The existing SMC57 default is retained. December-only regression passed: SMC56 22 entries/12 wins/10 losses/+695.40; SMC57 20/12/8/+730.45; SMC58 19/12/7/+747.05. All retained trades are identical. Run `python -B backtest/validate_smc57.py --december` for the same in-memory comparison and targeted live/restart checks. No four-year SMC58 regression was run for this integration.
+SMC58 runs consolidation protection first, then the supplied major swing range rejection. Select it in either CLI with `--profile SMC58`; CORE, SMC56 and SMC57 remain available. SMC58 is the default in both backtest and live. December-only regression passed: SMC56 22 entries/12 wins/10 losses/+695.40; SMC57 20/12/8/+730.45; SMC58 19/12/7/+747.05. All retained trades are identical. Run `python -B backtest/validate_smc57.py --december` for the same in-memory comparison and targeted live/restart checks. No four-year SMC58 regression was run for this integration.
 
-Select the unchanged baseline with `python -B backtest/backtest.py --profile SMC56`. Run the fresh in-memory acceptance comparison with `python -B backtest/validate_smc57.py`; it generates no result files. SMC57 is also the live adapter default; `--profile SMC56` remains available there.
+Select the unchanged baseline with `python -B backtest/backtest.py --profile SMC56`. Run the fresh in-memory acceptance comparison with `python -B backtest/validate_smc57.py`; it generates no result files. SMC58 is also the live adapter default; `--profile SMC56` remains available there.
 
 Final historical regression: **1,645 trades, 486 wins, 1,159 losses, +15,591.33 NIFTY index points**. The complete fresh OHLC replay matches the frozen SMC56 ledger on all 1,645 trade identities and trade fields. This is historical, in-sample research parity, not a guarantee of future results or live order parity.
 
@@ -38,7 +38,7 @@ Use your installed Python or activate the virtual environment before running the
 ## Run from CSV — terminal output only
 
 ```powershell
-# All four years (default SMC57 profile)
+# All four years (default SMC58 profile)
 python -B backtest/backtest.py
 # One year
 python -B backtest/backtest.py --year 2026
@@ -54,10 +54,10 @@ python -B backtest/backtest.py --year 2026 --workers 1
 python -B backtest/backtest.py --year 2026 --print-entries
 ```
 
-The default four-year run should end with:
+The validated December command (`python -B backtest/backtest.py --year 2026 --month 12`) should end with:
 
 ```
-TOTAL 1645 W=486 L=1159 FLAT=0 NET=15591.33 INDEX POINTS
+TOTAL 19 W=12 L=7 FLAT=0 NET=747.05 INDEX POINTS
 Terminal only: no report files or cached results written.
 ```
 
