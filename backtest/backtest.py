@@ -673,7 +673,7 @@ def replay(data,rows,mode,position_cls,prefix=False,gate=None):
  return out,audit
 
 
-PROFILE='SMC58'
+PROFILE='SMC59'
 PROFILES=('CORE','SMC56','SMC57','SMC58','SMC59')
 IMAGE_RULES=[('SMC20','SMC_NEW_DOUBLE',[('sweep_delay','>=',6),('shift_displacement','<=',1)]),('SMC19','SMC_NEW_FVG',[('shift_displacement','<=',1.2),('shift_gap','<=',.2)]),('SMC22','SMC_NEW_DOUBLE',[('shift_body','<=',.6),('shift_ratio','<=',.4)]),('SMC21','SMC_NEW_FVG',[('mother_bars','>=',1),('shift_displacement','<=',1.2)])]
 RULES=[(n,z['setup'],z['conditions']) for n,z in zip(['CB-A','CB-B','CB-C','CB-D','CB-E','DB1','DB2','DB3','DB4','FV1','FV2','FV3','FV4','CB1','CB2','CB3','CB4'],WINNER_SAFE+NEXT_SMC)]

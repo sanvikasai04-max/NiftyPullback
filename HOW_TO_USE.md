@@ -1,14 +1,14 @@
 # NIFTY SMC57 — terminal-only workspace
 
-SMC59 is available with `--profile SMC59` in both backtest and live. Its revised common structural-quality veto uses direction-based continuation/countertrend measurements across setups and runs after SMC57 and SMC58 in the same `strategy_filters.py`; SMC58 remains the default. December-only integration validation passed: SMC59 and SMC58 both produce 19 entries, 12 winners, 7 losses and +747.05 points, with all retained trades identical. Signal-time prefix features and targeted live/restart parity passed. No four-year SMC59 run was performed.
+SMC59 is available with `--profile SMC59` in both backtest and live. Its revised common structural-quality veto uses direction-based continuation/countertrend measurements across setups and runs after SMC57 and SMC58 in the same `strategy_filters.py`; SMC59 is the default; no profile argument is needed. December-only integration validation passed: SMC59 and SMC58 both produce 19 entries, 12 winners, 7 losses and +747.05 points, with all retained trades identical. Signal-time prefix features and targeted live/restart parity passed. No four-year SMC59 run was performed.
 
-Default profile: **SMC58_MAJOR_RANGE_PROTECTION**. SMC58 includes SMC57 consolidation protection. The following four-year figures describe the validated SMC57 baseline. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
+Default profile: **SMC59_COMMON_STRUCTURAL_QUALITY**. SMC59 includes all SMC56, SMC57 and SMC58 protections. The following four-year figures describe the validated SMC57 baseline. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
 
 Backtest and live share `backtest/strategy_filters.py`. It contains SMC57 `ConsolidationGate` and SMC58 `MajorRangeGate`; future filters belong in this same module. SMC57 preserves all SMC56 entry, priority, switching and trade-management conditions. Its gate runs only for an otherwise-qualified fresh entry while flat and outside the daily lock. It uses completed candles, resets per session, and live reconstructs the lock by replaying completed session history after restart. Block and release events print to the terminal. No broker orders are enabled.
 
-SMC58 runs consolidation protection first, then the supplied major swing range rejection. Select it in either CLI with `--profile SMC58`; CORE, SMC56 and SMC57 remain available. SMC58 is the default in both backtest and live. December-only regression passed: SMC56 22 entries/12 wins/10 losses/+695.40; SMC57 20/12/8/+730.45; SMC58 19/12/7/+747.05. All retained trades are identical. Run `python -B backtest/validate_smc57.py --december` for the same in-memory comparison and targeted live/restart checks. No four-year SMC58 regression was run for this integration.
+SMC58 runs consolidation protection first, then the supplied major swing range rejection. Select it in either CLI with `--profile SMC58`; CORE, SMC56 and SMC57 remain available. SMC58 remains available for optional regression comparison. December-only regression passed: SMC56 22 entries/12 wins/10 losses/+695.40; SMC57 20/12/8/+730.45; SMC58 19/12/7/+747.05. All retained trades are identical. Run `python -B backtest/validate_smc57.py --december` for the same in-memory comparison and targeted live/restart checks. No four-year SMC58 regression was run for this integration.
 
-Select the unchanged baseline with `python -B backtest/backtest.py --profile SMC56`. Run the fresh in-memory acceptance comparison with `python -B backtest/validate_smc57.py`; it generates no result files. SMC58 is also the live adapter default; `--profile SMC56` remains available there.
+Select the unchanged baseline with `python -B backtest/backtest.py --profile SMC56`. Run the fresh in-memory acceptance comparison with `python -B backtest/validate_smc57.py`; it generates no result files. SMC59 is also the live adapter default; `--profile SMC56` remains available there.
 
 Final historical regression: **1,645 trades, 486 wins, 1,159 losses, +15,591.33 NIFTY index points**. The complete fresh OHLC replay matches the frozen SMC56 ledger on all 1,645 trade identities and trade fields. This is historical, in-sample research parity, not a guarantee of future results or live order parity.
 
@@ -40,7 +40,7 @@ Use your installed Python or activate the virtual environment before running the
 ## Run from CSV — terminal output only
 
 ```powershell
-# All four years (default SMC58 profile)
+# All four years (default SMC59 profile)
 python -B backtest/backtest.py
 # One year
 python -B backtest/backtest.py --year 2026
