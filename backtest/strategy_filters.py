@@ -1,6 +1,39 @@
 """SMC57 consolidation gate, copied from the historical research implementation."""
 import numpy as np
 
+def structural_pullback_veto(m):
+    """SMC59 research predicate; requires the reference channel feature mapping.
+
+    Not wired into replay until the persistent-channel feature implementation
+    is supplied. SMC58 parent-range features are not interchangeable inputs.
+    """
+    if m is None:
+        return False
+
+    if not 0 <= m["depth"] <= 0.25:
+        return False
+
+    # SMC59-A: Channel exhaustion
+    if m["setup"] == "CORE":
+        return (
+            m["rr"] <= 0
+            and m["eff"] <= 0.10
+            and m["bodyA"] >= 2.0
+            and m["riskA"] >= 2.0
+            and m["bodypct"] >= 0.90
+        )
+
+    # SMC59-B: Premature structural reversal
+    if m["setup"] == "STRUCTURE_REVERSAL":
+        return (
+            m["rr"] <= 0.40
+            and m["opening"] <= 0
+            and m["eff"] <= 0.05
+            and m["riskA"] >= 1.50
+        )
+
+    return False
+
 W=(25,40,60,90)
 def measures(h,l,c,i,s,n):
  if i<n:return None
