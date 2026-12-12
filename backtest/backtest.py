@@ -11,7 +11,7 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(Path(__file__).resolve().parent/'_engine'))
 import latest_engine as le
-from consolidation_gate import ConsolidationGate
+from strategy_filters import ConsolidationGate, MajorRangeGate
 E=1e-6
 
 C = {'entry_rules': [['REVERSAL', 'opposing_sweep_confirmed', [['oppsweepage5', '<=', 20], ['oppbos5', '>=', 1], ['oppreclaim5', '<=', 0], ['oppdist5', '>=', 1]]], ['SWEEP', 'external_rejection', [['ext_sweep15', '>=', 1], ['pos15', '>=', 0.8], ['room15', '>=', 0]]], ['SWEEP', 'failed_zone', [['failed_zone30', '>=', 1], ['support', '<=', 0]]]], 'exit': ['SWEEP', 'range15', 15, 10, 1.0, 'exit'], 'htf_rules': [['REVERSAL', 'opposing_zone', [['FVG30_room', '<=', 0.5], ['FVG30_room', '>=', -2], ['FVG30_support', '<=', 0]]], ['CORE', 'opposing_zone', [['OB5_room', '<=', 1], ['OB5_room', '>=', -2], ['adverse_body5', '>=', 0.65]]]], 'entries': 1615, 'wins': 422, 'losses': 1193, 'net': 9552.799384999998, 'delta': 454.1499999999978, 'winner_changed': 0, 'winner_harmed': 0, 'new': 0, 'new_losses': 0, 'worse': 0, 'dec_exact': True, 'same': 1614, 'target_delta': 334.8000000000004, 'target_loss_reduced': 20}
@@ -674,7 +674,7 @@ def replay(data,rows,mode,position_cls,prefix=False,gate=None):
 
 
 PROFILE='SMC57'
-PROFILES=('CORE','SMC56','SMC57')
+PROFILES=('CORE','SMC56','SMC57','SMC58')
 IMAGE_RULES=[('SMC20','SMC_NEW_DOUBLE',[('sweep_delay','>=',6),('shift_displacement','<=',1)]),('SMC19','SMC_NEW_FVG',[('shift_displacement','<=',1.2),('shift_gap','<=',.2)]),('SMC22','SMC_NEW_DOUBLE',[('shift_body','<=',.6),('shift_ratio','<=',.4)]),('SMC21','SMC_NEW_FVG',[('mother_bars','>=',1),('shift_displacement','<=',1.2)])]
 RULES=[(n,z['setup'],z['conditions']) for n,z in zip(['CB-A','CB-B','CB-C','CB-D','CB-E','DB1','DB2','DB3','DB4','FV1','FV2','FV3','FV4','CB1','CB2','CB3','CB4'],WINNER_SAFE+NEXT_SMC)]
 GENERIC={'daypos','failed_attempts10','failed_attempts20','overextension10','ref_range_A','break_A','efficiency10','range_rejects20','adverse_body5m3','pullback_age'}
@@ -721,7 +721,7 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE):
     p=previous[:2] if previous else None
     d,rows=core_candidates(day,g)
     if profile=='CORE': return d,rows
-    if profile not in ('SMC56','SMC57'): raise ValueError('Unknown profile; use SMC56, SMC57 or CORE.')
+    if profile not in ('SMC56','SMC57','SMC58'): raise ValueError('Unknown profile; use SMC56, SMC57, SMC58 or CORE.')
     for r in rows:
         if r['qualified']:r['lock_features']=le.feat(r,d)
     for s in (1,-1):
@@ -785,7 +785,7 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE):
 def run_session(day,g,previous=None,profile=PROFILE,prefix=False):
     d,rows=prepare_candidates(day,g,previous,profile)
     cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
-    gate=ConsolidationGate() if profile=='SMC57' else None
+    gate=MajorRangeGate() if profile=='SMC58' else ConsolidationGate() if profile=='SMC57' else None
     return replay(d,rows,le.CFG[2],cls,prefix,gate=gate)
 
 # ---- Public backtest CLI and shared market-data loader ----

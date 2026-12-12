@@ -57,3 +57,44 @@ class ConsolidationGate:
    self.nb+=1;self.lock=(i,ms[-1],.5*np.mean(h[i-10:i]-l[i-10:i]));self.windows=[m['n'] for m in ms]
    self.log('SMC57_CONSOLIDATION_BLOCK',row,ms[-1],self.windows);return False
   return True
+
+from numpy.lib.stride_tricks import sliding_window_view as sw
+
+def pivots(h,l,k):
+ H=sw(h,2*k+1);L=sw(l,2*k+1);return sorted([(j+k,1,h[j+k]) for j in np.where((H[:,k]>H[:,:k].max(1))&(H[:,k]>=H[:,k+1:].max(1)))[0]]+[(j+k,-1,l[j+k]) for j in np.where((L[:,k]<L[:,:k].min(1))&(L[:,k]<=L[:,k+1:].min(1)))[0]])
+def features(h,l,c,i,s,ps,k):
+ if i<30:return None
+ a=max(.01,np.mean(h[i-10:i]-l[i-10:i]));p=[]
+ for j,z,v in ps:
+  if j+k>i:break
+  if j<i-150:continue
+  if p and p[-1][1]==z:
+   if z*v>=z*p[-1][2]:p[-1]=(j,z,v)
+  else:p.append((j,z,v))
+ opts=[]
+ for (j,z,v),(q,zz,vv) in zip(p,p[1:]):
+  hi=max(v,vv);lo=min(v,vv);w=hi-lo
+  if w<4*a or q-j<8 or i-q>100:continue
+  cc=c[q+1:i+1];above=cc>hi+.5*a;below=cc<lo-.5*a
+  if np.any(above[:-1]&above[1:]) or np.any(below[:-1]&below[1:]):continue
+  pos=(c[i]-lo)/w
+  if not 0<=pos<=1:continue
+  # actual high/low pivots since parent origin, retrace back into parent
+  path=c[j:i+1]; eff=abs(path[-1]-path[0])/max(1e-8,np.abs(np.diff(path)).sum()); room=(1-pos if s==1 else pos)
+  opts.append(dict(k=k,j=j,q=q,hi=hi,lo=lo,age=i-q,span=q-j,w=w/a,room=room,eff=eff,ret=abs(c[i]-vv)/w,leg=z,vis=len([1 for x in p if x[0]>=j]),last_leg=(zz),refdist=(hi-c[i] if s==1 else c[i]-lo)/a))
+ return max(opts,key=lambda f:f['w']) if opts else None
+
+class MajorRangeGate:
+ def __init__(self): self.old=ConsolidationGate()
+ def allow(self,r,d):
+  if not self.old.allow(r,d):return False
+  o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1
+  if r['setup']=='SMC_NEW_RANGE':k=8;w,e,room,vis,age=8,.2,.15,2,100
+  elif r['setup']=='CORE':k=5;w,e,room,vis,age=10,.2,.35,4,40
+  else:return True
+  if i<30:return True
+  f=features(h,l,c,i,s,pivots(h[:i+1],l[:i+1],k),k)
+  if f and f['w']>=w and f['eff']<=e and f['room']>=room and f['vis']>=vis and f['age']<=age:
+   return False
+  return True
+
