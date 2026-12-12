@@ -22,16 +22,16 @@ def december_task(task):
     # Every SMC58 retained trade must also be an unchanged SMC57 trade.
     assert {key(r) for r in results['SMC58'][0]} <= {key(r) for r in results['SMC57'][0]}
     assert results['SMC59'][0]==results['SMC58'][0],(day,'SMC59 retained trade mismatch')
-    from strategy_filters import smc59_structure, smc59_features
+    from strategy_filters import structure, metrics
     d,rows=e.prepare_candidates(day,g,previous,'SMC59')
-    hist=smc59_structure(d[1],d[2],d[3])
+    hist=structure(d[1],d[2],d[3])
     for r in rows:
         if not r['qualified']:continue
         i=d[-1][r['signal_time']]
-        prefix_hist=smc59_structure(d[1][:i+1],d[2][:i+1],d[3][:i+1])
+        prefix_hist=structure(d[1][:i+1],d[2][:i+1],d[3][:i+1])
         assert hist[i]==prefix_hist[i],(day,r['signal_time'],'channel lookahead')
         prefix=tuple(v[:i+1] for v in d[:5])+(d[-1],)
-        assert smc59_features(r,d,hist)==smc59_features(r,prefix,prefix_hist),(day,r['signal_time'],'feature lookahead')
+        assert metrics(r,d,hist)==metrics(r,prefix,prefix_hist),(day,r['signal_time'],'feature lookahead')
     return results
 
 def december():

@@ -2,32 +2,12 @@
 import numpy as np
 
 def structural_pullback_veto(m):
-    """SMC59 veto using the reference persistent-channel feature mapping."""
-    if m is None:
-        return False
-
-    if not 0 <= m["depth"] <= 0.25:
-        return False
-
-    # SMC59-A: Channel exhaustion
-    if m["setup"] == "CORE":
-        return (
-            m["rr"] <= 0
-            and m["eff"] <= 0.10
-            and m["bodyA"] >= 2.0
-            and m["riskA"] >= 2.0
-            and m["bodypct"] >= 0.90
-        )
-
-    # SMC59-B: Premature structural reversal
-    if m["setup"] == "STRUCTURE_REVERSAL":
-        return (
-            m["rr"] <= 0.40
-            and m["opening"] <= 0
-            and m["eff"] <= 0.05
-            and m["riskA"] >= 1.50
-        )
-
+    """Common SMC59 structural-quality rejection, independent of setup name."""
+    if (m is not None and 0 <= m['depth'] <= .25
+            and m['rr'] <= .40 and m['eff'] <= .10 and m['riskA'] >= 1.50):
+        if m['counter']:
+            return m['opening'] <= 0
+        return m['bodyA'] >= 2 and m['rr'] <= 0
     return False
 
 W=(25,40,60,90)
@@ -127,7 +107,7 @@ class MajorRangeGate:
    return False
   return True
 
-def smc59_structure(h, l, c, k=10):
+def structure(h, l, c, k=10):
     n = len(c)
     events = {}
     if n < 2 * k + 1:
@@ -177,12 +157,10 @@ def smc59_structure(h, l, c, k=10):
         hist.append((active, broken, tuple(p)))
     return hist
 
-def smc59_metrics(r, d, hist):
+def metrics(r, d, hist):
     o, h, l, c, t, ix = d
     i = ix[r['signal_time']]
     s = 1 if r['side'] == 'CE' else -1
-    if r['setup'] not in ('CORE', 'STRUCTURE_REVERSAL', 'SMC_NEW_FVG'):
-        return None
     active, broken, p = hist[i]
     if not active:
         return None
@@ -205,9 +183,8 @@ def smc59_metrics(r, d, hist):
         return None
     depth = (ex - l[ref] if s == 1 else h[ref] - ex) / impulse
     A = max(.01, float(np.mean(h[i-10:i] - l[i-10:i])))
-    if r['setup'] == 'CORE':
-        if s * slope <= 0:
-            return None
+    counter = s * slope < 0
+    if not counter:
         hi_r = hi - slope * (i - ref)
         lo_r = lo - slope * (i - ref)
         rp = ((hi_r - l[ref]) / (hi_r - lo_r) if s == 1
@@ -232,23 +209,9 @@ def smc59_metrics(r, d, hist):
         if np.any(outside[1:] & outside[:-1]):
             return None
     dayeff = abs(c[i] - c[0]) / max(1e-8, np.abs(np.diff(c[:i+1])).sum())
-    return room / risk, depth, room, risk, A, dayeff
-
-def smc59_features(r, d, hist):
-    m = smc59_metrics(r, d, hist)
-    if m is None:
-        return None
-    o, h, l, c, t, ix = d
-    i = ix[r['signal_time']]
-    s = 1 if r['side'] == 'CE' else -1
-    ref = ix[r['reference']]
-    a = m[4]
-    active, _, p = hist[i]
-    q, hi, lo, slope, buff = active
-    hi += slope * (i - q)
-    lo += slope * (i - q)
+    a = A
     w = hi - lo
-    return dict(rr=float(m[0]), depth=float(m[1]), riskA=float(m[3] / a), eff=float(m[5]),
+    return dict(rr=float(room / risk), depth=float(depth), riskA=float(risk / a), eff=float(dayeff), counter=bool(counter),
                 bodyA=float(s * (c[i] - o[i]) / a),
                 bodypct=float(abs(c[i] - o[i]) / max(.01, h[i] - l[i])), refage=i-ref,
                 opening=float(s * (c[i] - (h[0] if s == 1 else l[0])) / a),
@@ -262,8 +225,8 @@ def smc59_features(r, d, hist):
 class StructuralPullbackGate:
     def __init__(self, d, rows):
         self.old = MajorRangeGate()
-        hist = smc59_structure(d[1], d[2], d[3])
-        self.cache = {(r['signal_time'], r['setup'], r['side']): smc59_features(r, d, hist)
+        hist = structure(d[1], d[2], d[3])
+        self.cache = {(r['signal_time'], r['setup'], r['side']): metrics(r, d, hist)
                       for r in rows if r['qualified']}
 
     def allow(self, r, d):

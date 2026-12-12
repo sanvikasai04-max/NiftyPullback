@@ -1,6 +1,6 @@
 # NIFTY SMC57 — terminal-only workspace
 
-SMC59 is available with `--profile SMC59` in both backtest and live. Its persistent-channel structural pullback veto runs after SMC57 and SMC58 in the same `strategy_filters.py`; SMC58 remains the default. December-only integration validation passed: SMC59 and SMC58 both produce 19 entries, 12 winners, 7 losses and +747.05 points, with all retained trades identical. Signal-time prefix features and targeted live/restart parity passed. No four-year SMC59 run was performed.
+SMC59 is available with `--profile SMC59` in both backtest and live. Its revised common structural-quality veto uses direction-based continuation/countertrend measurements across setups and runs after SMC57 and SMC58 in the same `strategy_filters.py`; SMC58 remains the default. December-only integration validation passed: SMC59 and SMC58 both produce 19 entries, 12 winners, 7 losses and +747.05 points, with all retained trades identical. Signal-time prefix features and targeted live/restart parity passed. No four-year SMC59 run was performed.
 
 Default profile: **SMC58_MAJOR_RANGE_PROTECTION**. SMC58 includes SMC57 consolidation protection. The following four-year figures describe the validated SMC57 baseline. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
 
