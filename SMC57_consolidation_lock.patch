@@ -1,0 +1,136 @@
+diff --git a/backtest/backtest.py b/backtest/backtest.py
+--- a/backtest/backtest.py
++++ b/backtest/backtest.py
+@@ -11,6 +11,7 @@
+ ROOT=Path(__file__).resolve().parents[1]
+ sys.path.insert(0,str(Path(__file__).resolve().parent/'_engine'))
+ import latest_engine as le
++from consolidation_gate import ConsolidationGate
+ E=1e-6
+ 
+ C = {'entry_rules': [['REVERSAL', 'opposing_sweep_confirmed', [['oppsweepage5', '<=', 20], ['oppbos5', '>=', 1], ['oppreclaim5', '<=', 0], ['oppdist5', '>=', 1]]], ['SWEEP', 'external_rejection', [['ext_sweep15', '>=', 1], ['pos15', '>=', 0.8], ['room15', '>=', 0]]], ['SWEEP', 'failed_zone', [['failed_zone30', '>=', 1], ['support', '<=', 0]]]], 'exit': ['SWEEP', 'range15', 15, 10, 1.0, 'exit'], 'htf_rules': [['REVERSAL', 'opposing_zone', [['FVG30_room', '<=', 0.5], ['FVG30_room', '>=', -2], ['FVG30_support', '<=', 0]]], ['CORE', 'opposing_zone', [['OB5_room', '<=', 1], ['OB5_room', '>=', -2], ['adverse_body5', '>=', 0.65]]]], 'entries': 1615, 'wins': 422, 'losses': 1193, 'net': 9552.799384999998, 'delta': 454.1499999999978, 'winner_changed': 0, 'winner_harmed': 0, 'new': 0, 'new_losses': 0, 'worse': 0, 'dec_exact': True, 'same': 1614, 'target_delta': 334.8000000000004, 'target_loss_reduced': 20}
+@@ -623,7 +624,7 @@
+ 
+ 
+ # Chronological replay: original selected SMC modifications plus open-only prefix boundary.
+-def replay(data,rows,mode,position_cls,prefix=False):
++def replay(data,rows,mode,position_cls,prefix=False,gate=None):
+  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
+  for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
+  def finish(i,px,reason):
+@@ -645,6 +646,8 @@
+    if mode=='previous' and (r['pullback']>3 or r['setup'] in ('REVERSAL_PULLBACK_RELEASE',) or r['setup'].startswith('SWEEP_')):allowed=False
+    if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
+    if mode=='unlimited_reversal' and r['setup'].startswith('SWEEP_'):allowed=False
++   if allowed and not locked and active is None and gate is not None:
++    allowed=gate.allow(r,data)
+    if not allowed:decision='FILTER_BLOCK'
+    elif locked:decision='DAILY_LOCK'
+    elif active is None:active=position_cls(r,i,mode);decision='ENTER'
+@@ -671,6 +674,7 @@
+ 
+ 
+ PROFILE='SMC56'
++PROFILES=('CORE','SMC56','SMC57')
+ IMAGE_RULES=[('SMC20','SMC_NEW_DOUBLE',[('sweep_delay','>=',6),('shift_displacement','<=',1)]),('SMC19','SMC_NEW_FVG',[('shift_displacement','<=',1.2),('shift_gap','<=',.2)]),('SMC22','SMC_NEW_DOUBLE',[('shift_body','<=',.6),('shift_ratio','<=',.4)]),('SMC21','SMC_NEW_FVG',[('mother_bars','>=',1),('shift_displacement','<=',1.2)])]
+ RULES=[(n,z['setup'],z['conditions']) for n,z in zip(['CB-A','CB-B','CB-C','CB-D','CB-E','DB1','DB2','DB3','DB4','FV1','FV2','FV3','FV4','CB1','CB2','CB3','CB4'],WINNER_SAFE+NEXT_SMC)]
+ GENERIC={'daypos','failed_attempts10','failed_attempts20','overextension10','ref_range_A','break_A','efficiency10','range_rejects20','adverse_body5m3','pullback_age'}
+@@ -717,7 +721,7 @@
+     p=previous[:2] if previous else None
+     d,rows=core_candidates(day,g)
+     if profile=='CORE': return d,rows
+-    if profile!=PROFILE: raise ValueError('Unknown profile; use SMC56 or CORE.')
++    if profile not in ('SMC56','SMC57'): raise ValueError('Unknown profile; use SMC56, SMC57 or CORE.')
+     for r in rows:
+         if r['qualified']:r['lock_features']=le.feat(r,d)
+     for s in (1,-1):
+@@ -781,7 +785,8 @@
+ def run_session(day,g,previous=None,profile=PROFILE,prefix=False):
+     d,rows=prepare_candidates(day,g,previous,profile)
+     cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
+-    return replay(d,rows,le.CFG[2],cls,prefix)
++    gate=ConsolidationGate() if profile=='SMC57' else None
++    return replay(d,rows,le.CFG[2],cls,prefix,gate=gate)
+ 
+ # ---- Public backtest CLI and shared market-data loader ----
+ EXPECTED=pd.date_range('2000-01-01 09:15',periods=375,freq='min').strftime('%H:%M').tolist()
+@@ -840,7 +845,7 @@
+     from concurrent.futures import ProcessPoolExecutor
+     from datetime import datetime
+     parser=argparse.ArgumentParser(description='NIFTY fresh index replay. SMC56 research reconstruction; terminal only.')
+-    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=['CORE',PROFILE],default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-entries',action='store_true');a=parser.parse_args()
++    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=PROFILES,default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-entries',action='store_true');a=parser.parse_args()
+     if a.workers<1:parser.error('workers must be positive')
+     month=None
+     if a.month:
+diff --git a/backtest/consolidation_gate.py b/backtest/consolidation_gate.py
+new file mode 100644
+--- /dev/null
++++ b/backtest/consolidation_gate.py
+@@ -0,0 +1,54 @@
++"""SMC57 consolidation gate, copied from the historical research implementation."""
++import numpy as np
++
++W=(25,40,60,90)
++def measures(h,l,c,i,s,n):
++ if i<n:return None
++ h0=h[i-n:i];l0=l[i-n:i];c0=c[i-n:i];x=np.arange(n);slope=np.polyfit(x,c0,1)[0]
++ H=h0-slope*x;L=l0-slope*x;C=c0-slope*x;hi=H.max();lo=L.min();width=hi-lo
++ if width<1e-8:return None
++ a=np.mean(h[i-10:i]-l[i-10:i]);a=max(a,1e-6)
++ # independent touches; collapse same-side contacts, ignore simultaneous crossing bars
++ seq=[]
++ for j in range(n):
++  u=H[j]>=hi-.2*width;d=L[j]<=lo+.2*width
++  if u==d:continue
++  z=1 if u else -1
++  if not seq or z!=seq[-1][0]:seq.append((z,j))
++ # Count alternating visits with at least 3 bars between them (avoid one wide candle noise)
++ clean=[]
++ for z,j in seq:
++  if not clean or (z!=clean[-1][0] and j-clean[-1][1]>=3):clean.append((z,j))
++ eff=abs(c0[-1]-c0[0])/max(1e-8,np.abs(np.diff(c0)).sum())
++ drift=abs(slope)*(n-1)/width
++ pos=(c[i]-slope*n-lo)/width
++ b=(pos-1 if s==1 else -pos)*width/a
++ # distance to opposing target boundary, relative width
++ room=(1-pos if s==1 else pos)
++ # net prior signal through range; no accepted breakout if signal under boundary or weak breach
++ return dict(n=n,visits=len(clean),eff=eff,drift=drift,b=b,room=room,widthA=width/a,slope=slope,lo=lo+slope*n,hi=hi+slope*n,seq=clean)
++def flags(m):
++ if m is None:return [False]*5
++ v,e,d,b,r,w=(m[k] for k in ('visits','eff','drift','b','room','widthA'))
++ common=v>=4 and e<=.25 and d<=.85 and w>=2
++ return [common and b<=.25 and r>=-.1, common and b<=.25 and -.1<=r<=.25, v>=4 and e<=.15 and d<=.60 and w>=2 and b<=.25 and -.1<=r<=.25, v>=4 and e<=.10 and d<=.40 and w>=2 and b<=.10 and -.1<=r<=.20, v>=4 and e<=.20 and d<=.65 and w>=2 and b<=.25 and -.1<=r<=.25]
++SPECS={'SMC_NEW_DOUBLE':(1,2),'SWEEP_MSS_FVG':(1,2),'REVERSAL_PULLBACK_RELEASE':(2,2),'SMC_NEW_FVG':(3,1),'SWEEP_MSS_OB':(1,2)}
++class ConsolidationGate:
++ def __init__(self):self.lock=None;self.nb=0
++ def allow(self,row,data):
++  o,h,l,c,t,ix=data;i=ix[row['signal_time']];s=1 if row['side']=='CE' else -1
++  if self.lock is not None:
++   origin,m,buffer=self.lock
++   released=False
++   for j in range(origin+2,i+1):
++    k=j-1
++    hi1=m['hi']+m['slope']*(k-origin);hi2=m['hi']+m['slope']*(j-origin)
++    lo1=m['lo']+m['slope']*(k-origin);lo2=m['lo']+m['slope']*(j-origin)
++    if (c[k]>hi1+buffer and c[j]>hi2+buffer) or (c[k]<lo1-buffer and c[j]<lo2-buffer):released=True;break
++   if released:self.lock=None
++   else:self.nb+=1;return False
++  if row['setup'] not in SPECS:return True
++  k,minimum=SPECS[row['setup']];ms=[m for n in W if (m:=measures(h,l,c,i,s,n)) is not None and flags(m)[k]]
++  if len(ms)>=minimum:
++   self.nb+=1;self.lock=(i,ms[-1],.5*np.mean(h[i-10:i]-l[i-10:i]));return False
++  return True
+diff --git a/live/live.py b/live/live.py
+--- a/live/live.py
++++ b/live/live.py
+@@ -94,7 +94,7 @@
+ 
+ def main():
+     p=argparse.ArgumentParser(description=__doc__)
+-    p.add_argument('--profile',choices=['CORE',engine.PROFILE],default=engine.PROFILE)
++    p.add_argument('--profile',choices=engine.PROFILES,default=engine.PROFILE)
+     p.add_argument('--replay-at',help='Offline historical minute, e.g. 2026-12-11T09:27:00')
+     p.add_argument('--completed',type=Path,help='Broker completed-candle CSV, today from 09:15')
+     p.add_argument('--open-json',type=Path,help='Observed current minute opening-print JSON')

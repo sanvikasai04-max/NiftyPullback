@@ -94,7 +94,7 @@ def telegram(text):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--profile',choices=['CORE',engine.PROFILE],default=engine.PROFILE)
+    p.add_argument('--profile',choices=engine.PROFILES,default=engine.PROFILE)
     p.add_argument('--replay-at',help='Offline historical minute, e.g. 2026-12-11T09:27:00')
     p.add_argument('--completed',type=Path,help='Broker completed-candle CSV, today from 09:15')
     p.add_argument('--open-json',type=Path,help='Observed current minute opening-print JSON')

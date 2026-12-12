@@ -1,4 +1,14 @@
-# Final SMC56 historical regression
+# SMC57 consolidation lock validation
+
+Complete fresh raw-OHLC comparison passed on all 926 sessions on December 12, 2026. SMC56: 1,645 entries, 486 winners, 1,159 losses, +15,591.33 points. SMC57: 1,633 entries, 486 winners, 1,147 losses, +15,771.63 points. Exactly 12 original losses removed; zero new entries, removed winners, or changed retained trades. Every retained trade was compared on date, setup, side, signal, entry time/price, initial SL, exit time/price/reason, MFE, MAE and P&L, numeric tolerance 1e-6.
+
+December 2026 passed: 20 entries, 12 winners, 8 losses, +730.45 points. December 1 13:51 SMC_NEW_DOUBLE PE is blocked; the CORE +81.75 winner is preserved. Live shadow replay at 13:52 returns no action or position and logs the block with matching windows [40, 60].
+
+The supplied `SMC57_consolidation_lock.patch` is the reference. Windows: 25/40/60/90 completed minutes; boundaries are detrended by linear close slope, with alternating independent visits spaced at least three bars. Setup groups: DOUBLE, SWEEP_MSS_FVG and SWEEP_MSS_OB use A (two matching windows); REVERSAL_PULLBACK_RELEASE uses B (two); SMC_NEW_FVG uses C (one). A/B/C require at least four visits and width/mean prior ten-bar range >=2; efficiency limits .25/.15/.10, drift .85/.60/.40, breakout .25/.25/.10, and room ranges [-.10,.25]/[-.10,.25]/[-.10,.20]. Other setups cannot activate a lock. An active lock blocks all fresh entries until two consecutive completed closes exceed the projected boundary on the same side by half the activation ten-bar mean range. Activation and release are evaluated only at eligible flat-entry attempts, as in the reference.
+
+SMC57 is now the default in backtest and live. SMC56 remains explicitly selectable. `python -B backtest/validate_smc57.py` reads the raw CSVs afresh, compares in memory and prints acceptance results without saved trades, reports or caches. Historical results are not a guarantee of future performance.
+
+## Preserved SMC56 baseline
 
 The uploaded standalone ZIP contained an older 9355-era engine. Missing SMC feature calculations were reconstructed from the recovered historical research definitions and validated against saved feature snapshots; they are not claimed to be byte-identical original source. All selected SMC56 filters are enabled. The intermediate SMC13 risk_A <= 1.8 and SMC14 daypos <= 0.95 refinements were not retained in the frozen final candidate stream and are therefore not applied in the final profile. No new thresholds were fitted to force aggregate P&L.
 

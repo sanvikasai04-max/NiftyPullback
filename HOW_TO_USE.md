@@ -1,4 +1,10 @@
-# NIFTY SMC56 — terminal-only workspace
+# NIFTY SMC57 — terminal-only workspace
+
+Default profile: **SMC57_CONSOLIDATION_LOCK**. Fresh four-year validation passed on 926 sessions: **1,633 entries, 486 winners, 1,147 losses, +15,771.63 index points**. Relative to SMC56, exactly 12 losses were removed; no winners, retained trades or entry identities changed, and no new entries appeared. December 2026: 20 entries, 12 winners, 8 losses, +730.45 points.
+
+Backtest and live share `backtest/consolidation_gate.py`. SMC57 preserves all SMC56 entry, priority, switching and trade-management conditions. Its gate runs only for an otherwise-qualified fresh entry while flat and outside the daily lock. It uses completed candles, resets per session, and live reconstructs the lock by replaying completed session history after restart. Block and release events print to the terminal. No broker orders are enabled.
+
+Select the unchanged baseline with `python -B backtest/backtest.py --profile SMC56`. Run the fresh in-memory acceptance comparison with `python -B backtest/validate_smc57.py`; it generates no result files. SMC57 is also the live adapter default; `--profile SMC56` remains available there.
 
 Final historical regression: **1,645 trades, 486 wins, 1,159 losses, +15,591.33 NIFTY index points**. The complete fresh OHLC replay matches the frozen SMC56 ledger on all 1,645 trade identities and trade fields. This is historical, in-sample research parity, not a guarantee of future results or live order parity.
 
@@ -30,7 +36,7 @@ Use your installed Python or activate the virtual environment before running the
 ## Run from CSV — terminal output only
 
 ```powershell
-# All four years (default SMC56 profile)
+# All four years (default SMC57 profile)
 python -B backtest/backtest.py
 # One year
 python -B backtest/backtest.py --year 2026
