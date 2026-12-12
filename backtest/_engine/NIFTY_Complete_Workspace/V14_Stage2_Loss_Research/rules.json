@@ -1,0 +1,122 @@
+[
+  {
+    "id": 300,
+    "rule": [
+      [
+        "ref_body_ratio",
+        ">=",
+        0.75
+      ],
+      [
+        "progress10",
+        ">=",
+        4
+      ]
+    ],
+    "increment_loss23": 10,
+    "increment_loss26": 7,
+    "increment_saved23": 159.0492,
+    "increment_saved26": 129.35,
+    "increment_july": 1
+  },
+  {
+    "id": 632,
+    "rule": [
+      [
+        "progress5",
+        ">=",
+        2
+      ],
+      [
+        "progress10",
+        "<=",
+        1
+      ]
+    ],
+    "increment_loss23": 9,
+    "increment_loss26": 4,
+    "increment_saved23": 150.4024,
+    "increment_saved26": 64.45,
+    "increment_july": 1
+  },
+  {
+    "id": 171,
+    "rule": [
+      [
+        "body_ratio",
+        ">=",
+        0.95
+      ],
+      [
+        "efficiency20",
+        ">=",
+        0.5
+      ]
+    ],
+    "increment_loss23": 9,
+    "increment_loss26": 3,
+    "increment_saved23": 116.84960000000001,
+    "increment_saved26": 63.55,
+    "increment_july": 1
+  },
+  {
+    "id": 608,
+    "rule": [
+      [
+        "overlap_ref",
+        ">=",
+        0.75
+      ],
+      [
+        "prior_progress10",
+        ">=",
+        4
+      ]
+    ],
+    "increment_loss23": 7,
+    "increment_loss26": 2,
+    "increment_saved23": 104.40080000000002,
+    "increment_saved26": 30.8,
+    "increment_july": 1
+  },
+  {
+    "id": 999,
+    "rule": [
+      [
+        "room10",
+        ">=",
+        1.5
+      ],
+      [
+        "room30",
+        ">=",
+        1.5
+      ]
+    ],
+    "increment_loss23": 8,
+    "increment_loss26": 4,
+    "increment_saved23": 98.55080000000001,
+    "increment_saved26": 68.45,
+    "increment_july": 3
+  },
+  {
+    "id": 717,
+    "rule": [
+      [
+        "overlap5",
+        ">=",
+        0.7
+      ],
+      [
+        "width20",
+        ">=",
+        8
+      ]
+    ],
+    "increment_loss23": 6,
+    "increment_loss26": 5,
+    "increment_saved23": 91.10040000000001,
+    "increment_saved26": 113.60000000000001,
+    "increment_july": 0
+  }
+]

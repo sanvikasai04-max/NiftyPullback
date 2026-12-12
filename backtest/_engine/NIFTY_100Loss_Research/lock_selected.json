@@ -1,0 +1,27 @@
+{
+  "entries": 749,
+  "wins": 235,
+  "losses": 514,
+  "delta": 83.30000000000109,
+  "net": 9141.640331,
+  "d23": 52.80000000000018,
+  "d26": 30.5,
+  "winner_changed": 0,
+  "worse": 0,
+  "new": 0,
+  "new_losses": 0,
+  "converted": 4,
+  "same": 745,
+  "dec_exact": true,
+  "config": [
+    12,
+    5,
+    "opposing",
+    1
+  ],
+  "scope": [
+    "prior_progress10",
+    -2,
+    "<="
+  ]
+}

@@ -1,0 +1,107 @@
+[
+  {
+    "name": "J1",
+    "conditions": [
+      [
+        "h5_last_body",
+        ">=",
+        0.75
+      ],
+      [
+        "fb5_20_opp_count",
+        ">=",
+        2
+      ]
+    ],
+    "july_losses": 2,
+    "loss23": 10,
+    "loss26": 3,
+    "july_saved": 37.9,
+    "saved23": 146.7,
+    "saved26": 68.05000000000001
+  },
+  {
+    "name": "J2",
+    "conditions": [
+      [
+        "box5_overlap",
+        ">=",
+        0.8
+      ],
+      [
+        "h30_4_lower_highs",
+        ">=",
+        0.67
+      ]
+    ],
+    "july_losses": 2,
+    "loss23": 5,
+    "loss26": 3,
+    "july_saved": 36.45,
+    "saved23": 74.15079999999999,
+    "saved26": 58.5
+  },
+  {
+    "name": "J3",
+    "conditions": [
+      [
+        "h5_last_body",
+        ">=",
+        0.5
+      ],
+      [
+        "h5_failed_break",
+        ">=",
+        1
+      ]
+    ],
+    "july_losses": 2,
+    "loss23": 8,
+    "loss26": 8,
+    "july_saved": 33.650000000000006,
+    "saved23": 150.1496,
+    "saved26": 154.55
+  },
+  {
+    "name": "J4",
+    "conditions": [
+      [
+        "h15_2_room",
+        "<=",
+        0.5
+      ],
+      [
+        "h15_6_lower_highs",
+        ">=",
+        0.67
+      ]
+    ],
+    "july_losses": 2,
+    "loss23": 10,
+    "loss26": 14,
+    "july_saved": 28.400000000000002,
+    "saved23": 136.6996,
+    "saved26": 257.90000000000003
+  },
+  {
+    "name": "J5",
+    "conditions": [
+      [
+        "h15_4_progress",
+        "<=",
+        -0.5
+      ],
+      [
+        "h30_2_overlap",
+        ">=",
+        1
+      ]
+    ],
+    "july_losses": 2,
+    "loss23": 6,
+    "loss26": 2,
+    "july_saved": 27.6,
+    "saved23": 81.1992,
+    "saved26": 44.3
+  }
+]

@@ -1,0 +1,77 @@
+# NIFTY SMC56 — terminal-only workspace
+
+Final historical regression: **1,645 trades, 486 wins, 1,159 losses, +15,591.33 NIFTY index points**. The complete fresh OHLC replay matches the frozen SMC56 ledger on all 1,645 trade identities and trade fields. This is historical, in-sample research parity, not a guarantee of future results or live order parity.
+
+## Folders
+
+- `data/`: four yearly one-minute NIFTY OHLC CSVs (2023–2026).
+- `backtest/backtest.py`: shared strategy engine, candidate generation, filters, exits, and terminal CLI.
+- `backtest/_engine/`: required private legacy modules/configuration. Retained to preserve tested behaviour; do not move individual files.
+- `live/live.py`: same SMC56 engine, with completed-candle validation, observed opening price, offline replay and optional Telegram shadow alerts.
+- `doc/`: latest illustrated SMC56 PDF, static data coverage and precision documentation, regression validation.
+
+No archived trade ledgers, Excel sheets, databases, broker credentials, or output folders are needed or included. Backtests read the candle CSVs afresh, use memory for calculations and print the results; no report, cache or Python bytecode files are created by normal execution. Static `doc/data_coverage.csv` supplies known session gaps for prior-day context, not trading outcomes.
+
+## Install (Windows PowerShell)
+
+Extract the ZIP, open PowerShell inside `NIFTY_Terminal_Workspace`, and install dependencies. Python 3.13.5 was used for validation on Linux; Windows has not been separately tested.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Use your installed Python or activate the virtual environment before running the following commands.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+## Run from CSV — terminal output only
+
+```powershell
+# All four years (default SMC56 profile)
+python -B backtest/backtest.py
+# One year
+python -B backtest/backtest.py --year 2026
+# One month
+python -B backtest/backtest.py --year 2026 --month 9
+# Equivalent month syntax
+python -B backtest/backtest.py --month sep2026
+# One trading day (includes individual trades)
+python -B backtest/backtest.py --date 2026-12-11
+# Single CPU worker for a small machine
+python -B backtest/backtest.py --year 2026 --workers 1
+# Include individual trade rows for a longer period
+python -B backtest/backtest.py --year 2026 --print-entries
+```
+
+The default four-year run should end with:
+
+```
+TOTAL 1645 W=486 L=1159 FLAT=0 NET=15591.33 INDEX POINTS
+Terminal only: no report files or cached results written.
+```
+
+Monthly, yearly and setup summaries are always printed. Daily summary is printed for up to 31 selected sessions. The annual 2026 data starts March 2 and ends December 11. Each regular session has exactly 375 completed, start-labelled IST candles (09:15–15:29). Known incomplete sessions are excluded. Modeled entries use the next-minute index open; costs are 2 index points per trade. Results are index points, not option premium points or rupees.
+
+Custom data: `python -B backtest/backtest.py --data data/new.csv --date 2026-12-11`. Required columns: `datetime,open,high,low,close`. Include the previous complete session where possible for previous-day context. Do not duplicate sessions across files. Custom datasets will not necessarily reproduce the packaged benchmark.
+
+## Live shadow adapter
+
+Same candidate and position logic as the backtest; no order routing. Check historical prefix behaviour:
+
+```powershell
+python -B live/live.py --replay-at 2026-12-11T09:27:00
+python -B live/live.py --replay-at 2026-12-11T10:15:00
+```
+
+To monitor a separately configured live feed:
+
+```powershell
+python -B live/live.py --completed data/today_completed.csv --open-json data/opening.json --previous data/previous_session.csv --watch
+```
+
+Completed CSV contains only closed one-minute candles from 09:15. Previous CSV should include the prior complete session. The independent feed must supply current minute opening observations in JSON, with `status: success`, `source: broker_candle_open`, `datetime` (IST minute), `open` (index price), and `published_epoch` (actual publication epoch seconds). A stale observation or unfinished candle is rejected. The default evaluation window is 15 seconds. For optional SHADOW-only Telegram alerts add `--telegram` and set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in the environment. Credentials are not included.
+
+This adapter is not a production broker bot. It does not route orders, select option contracts, reconcile fills, or track actual intraminute stop execution. Historical parity does not prove incremental/live execution parity. Complete broker integration, paper testing and independent live validation are still required before trading real money.

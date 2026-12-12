@@ -1,0 +1,878 @@
+"""Shared NIFTY signal and position engine. SMC56 reconstructed from archived source and feature snapshots. Historical research, not approved for live orders.
+"""
+from pathlib import Path
+import sys, os
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+import json, inspect, copy, math
+from types import SimpleNamespace
+import numpy as np
+import pandas as pd
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(Path(__file__).resolve().parent/'_engine'))
+import latest_engine as le
+E=1e-6
+
+C = {'entry_rules': [['REVERSAL', 'opposing_sweep_confirmed', [['oppsweepage5', '<=', 20], ['oppbos5', '>=', 1], ['oppreclaim5', '<=', 0], ['oppdist5', '>=', 1]]], ['SWEEP', 'external_rejection', [['ext_sweep15', '>=', 1], ['pos15', '>=', 0.8], ['room15', '>=', 0]]], ['SWEEP', 'failed_zone', [['failed_zone30', '>=', 1], ['support', '<=', 0]]]], 'exit': ['SWEEP', 'range15', 15, 10, 1.0, 'exit'], 'htf_rules': [['REVERSAL', 'opposing_zone', [['FVG30_room', '<=', 0.5], ['FVG30_room', '>=', -2], ['FVG30_support', '<=', 0]]], ['CORE', 'opposing_zone', [['OB5_room', '<=', 1], ['OB5_room', '>=', -2], ['adverse_body5', '>=', 0.65]]]], 'entries': 1615, 'wins': 422, 'losses': 1193, 'net': 9552.799384999998, 'delta': 454.1499999999978, 'winner_changed': 0, 'winner_harmed': 0, 'new': 0, 'new_losses': 0, 'worse': 0, 'dec_exact': True, 'same': 1614, 'target_delta': 334.8000000000004, 'target_loss_reduced': 20}
+
+
+WINNER_SAFE = [{'setup': 'SMC_NEW_RANGE', 'conditions': [['daypos', '>=', 0.9], ['failed_attempts10', '>=', 3]], 'improvement': 368.902}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['break_A', '<=', 0.5], ['range_width', '>=', 3]], 'improvement': 174.15}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['failed_attempts10', '>=', 3], ['overextension10', '>=', 4]], 'improvement': 49.39999999999999}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['failed_attempts20', '>=', 3], ['ref_range_A', '>=', 1.5]], 'improvement': 78.45}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['age', '>=', 12], ['failed_attempts10', '>=', 3]], 'improvement': 20.15}]
+
+NEXT_SMC = [{'setup': 'SMC_NEW_DOUBLE', 'conditions': [['prior_touch_count', '>=', 4], ['overextension10', '>=', 4]], 'improvement': 125.7}, {'setup': 'SMC_NEW_DOUBLE', 'conditions': [['level_extension', '>=', 1], ['range_rejects20', '>=', 2]], 'improvement': 101.05000000000001}, {'setup': 'SMC_NEW_DOUBLE', 'conditions': [['pullback_age', '>=', 4], ['efficiency10', '<=', 0.3]], 'improvement': 45.05}, {'setup': 'SMC_NEW_DOUBLE', 'conditions': [['level_extension', '>=', 3], ['failed_attempts10', '>=', 4]], 'improvement': 41.10000000000001}, {'setup': 'SMC_NEW_FVG', 'conditions': [['break_A', '<=', 0.5], ['origin_eff', '<=', 0.15]], 'improvement': 74.39999999999998}, {'setup': 'SMC_NEW_FVG', 'conditions': [['break_A', '<=', 0.5], ['level_extension', '>=', 1]], 'improvement': 25.800000000000004}, {'setup': 'SMC_NEW_FVG', 'conditions': [['ref_level_dist', '<=', -0.5], ['adverse_body5m3', '>=', 0.5]], 'improvement': 52.0}, {'setup': 'SMC_NEW_FVG', 'conditions': [['opp_since_origin', '>=', 0.7], ['age', '>=', 5]], 'improvement': 39.5988}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['ref_level_dist', '<=', 0], ['failed_attempts10', '>=', 2]], 'improvement': 99.15}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['pullback_age', '>=', 5], ['daypos', '>=', 0.85]], 'improvement': 85.85}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['ref_level_dist', '<=', 0], ['failed_attempts20', '>=', 5]], 'improvement': 27.55}, {'setup': 'SMC_NEW_RANGE', 'conditions': [['prior_close_beyond', '>=', 2], ['daypos', '>=', 0.85]], 'improvement': 59.6}]
+
+EXTENDED = [['CB-A', 'SWEEP_MSS_OB'], ['CB-D', 'SWEEP_MSS_FVG'], ['CB-E', 'CORE'], ['CB-E', 'SMC_NEW_DOUBLE'], ['CB1', 'SWEEP_MSS_OB'], ['CB3', 'SMC_NEW_DOUBLE'], ['DB2', 'CORE'], ['DB4', 'CORE'], ['FV1', 'SWEEP_MSS_FVG'], ['FV3', 'SWEEP_MSS_FVG'], ['SMC20', 'CORE'], ['SMC22', 'SWEEP_MSS_FVG']]
+
+ROUND_RULES = {2: [['SMC32', 'REVERSAL_PULLBACK_RELEASE', [['progress', '<=', 0], ['refwick', '<=', 0.1]]], ['SMC35', 'SWEEP_MSS_FVG', [['daypos', '>=', 0.85], ['shift', '<=', 0.8]]], ['SMC35', 'SWEEP_MSS_FVG', [['daypos', '>=', 0.85], ['eff', '<=', 0.25]]], ['SMC32', 'REVERSAL_PULLBACK_RELEASE', [['opposition', '>=', 0.65], ['close_break', '<=', 0.5]]]], 4: [['SMC31', 'CORE', [['fail', '>=', 3], ['shift', '<=', 0.8], ['overlap', '>=', 0.65]]], ['SMC37', 'CORE', [['prior_break', '<=', 0], ['fail', '>=', 3], ['shift', '<=', 0.5]]], ['SMC34', 'ALL', [['opp_gap_room', '<=', 0.5], ['shift', '<=', 0.8], ['fail', '>=', 3]]], ['SMC31', 'ALL', [['fail', '>=', 3], ['shift', '<=', 0.8], ['prior_room', '>=', 1]]]], 5: [['SMC38', 'ALL', [['ob_dist', '<=', 0.5], ['ob_strength', '>=', 1.5], ['shift', '<=', 0.8]]], ['SMC40', 'SMC_NEW_DOUBLE', [['internal_trap', '>=', 1], ['protected_room', '>=', 0.5], ['eff', '<=', 0.3]]]], 6: [['SMC39', 'ALL', [['protected_failed', '>=', 1], ['opp_bos', '>=', 1], ['shift', '<=', 0.8]]]], 7: [['SMC46-B', 'CORE', [['failed_pullbacks', '>=', 1], ['delay', '>=', 3], ['progress', '<=', 0]]], ['SMC43-B', 'ALL', [['failed_fvg', '>=', 1], ['protected_failed', '>=', 1], ['shift', '<=', 0.8], ['eff', '<=', 0.3]]], ['SMC46-B', 'ALL', [['failed_pullbacks', '>=', 1], ['delay', '>=', 3], ['opposition', '>=', 0.65]]]], 8: [['SMC50', 'REVERSAL_PULLBACK_RELEASE', [['htf_failed_fvg', '>=', 1], ['htf_opp_fvg', '<=', 0.25], ['eff', '<=', 0.2]]], ['SMC49', 'CORE', [['htf_opp_sweep', '>=', 1], ['htf_range_overlap', '>=', 0.75], ['overlap', '>=', 0.65]]], ['SMC49', 'CORE', [['htf_opp_sweep', '>=', 1], ['fail', '>=', 2], ['overlap', '>=', 0.65]]]], 9: [['SMC55', 'ALL', [['double_sweep', '>=', 1], ['fail', '>=', 2], ['refwick', '<=', 0.2]]]], 10: [['SMC56', 'ALL', [['pd_trap', '>=', 1], ['pd_dist', '<=', 0.5], ['refwick', '<=', 0.2]]]]}
+
+Q7=[(s,'failedbreak',[(f'failedbreak{n}_room','<=',r),(f'failedbreak{n}_age','<=',a),('support','<=',0)]) for s,n,r,a in [('ALL',60,1,5),('ALL',30,1,5),('REVERSAL',15,.5,10)]]
+Q9=[('CORE',[('protected8','>=',1),('age8','<=',30),('retrace8','>=',.79),('room8','>=',.5),('support','<=',0)]),('ALL',[('pd_failed_retest','>=',1),('pd_age','<=',60),('pd_room','>=',0),('pd_room','<=',.5)]),('CORE',[('protected5','>=',1),('age5','<=',15),('compression5','<=',.1),('room5','>=',1),('support','<=',0)])]
+
+
+# Source: smc_rules.py :: Base
+class Base(le.ProtectedPosition):
+ def __init__(self,r,k,mode):
+  super().__init__(r,k,mode);self.lock=le.LOCK_CONFIG if le.scopeok(r,le.LOCK_SCOPE) else None
+ def close_bar(self,o,h,l,c,i):
+  super().close_bar(o,h,l,c,i)
+  if self.pending or self.lock is None:return
+  a,b,kind,v=self.lock;s=self.s
+  if self.peak<a-E or s*(c[i]-self.entry)<b-E or s*(self.stop-self.entry)>=b-E:return
+  if le.condition(kind,v,o,h,l,c,i,self.k,s,self.peak,self.entry,self.r['A']):self.stop=self.entry+s*b;self.sr='STRUCTURAL_MIN_PROFIT_LOCK'
+
+
+# Source: external_smc_rules.py :: dayfeatures
+def dayfeatures(d,pdhl,s,needed):
+ o,h,l,c,t,ix=d; O=s*o;C=s*c;H=h if s==1 else -l;L=l if s==1 else -h
+ # Events available only after candle completion. A confirmed pivot has two/five right bars.
+ A=np.array([np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0] for i in range(len(t))]);A=np.maximum(A,E)
+ piv={k:([j for j in range(k,len(t)-k) if H[j]>max(H[j-k:j]) and H[j]>=max(H[j+1:j+k+1])],[j for j in range(k,len(t)-k) if L[j]<min(L[j-k:j]) and L[j]<=min(L[j+1:j+k+1])]) for k in [2,5,8]}
+ # Same/opposite FVGs, invalidation and subsequent retest. No zone from future candles.
+ zones=[];failed=[];opposite_sweep={};sweep={};out={}
+ for i in range(len(t)):
+  f={};a=A[i];
+  if i>=2:
+   if L[i]>H[i-2]+.1*a and C[i-1]-O[i-1]>=.8*A[i-1] and (C[i-1]-O[i-1])/max(E,H[i-1]-L[i-1])>=.6:zones.append([1,H[i-2],L[i],i])
+   if H[i]<L[i-2]-.1*a and O[i-1]-C[i-1]>=.8*A[i-1] and (O[i-1]-C[i-1])/max(E,H[i-1]-L[i-1])>=.6:zones.append([-1,H[i],L[i-2],i])
+  live=[]
+  for direction,lo,hi,j in zones:
+   if i-j>60:continue
+   if direction==1 and C[i]<lo-E:failed.append([1,lo,hi,i,0])
+   elif direction==-1 and C[i]>hi+E:failed.append([-1,lo,hi,i,0])
+   else:live.append([direction,lo,hi,j])
+  zones=live
+  failed=[z for z in failed if i-z[3]<=30 and z[4]!=-1]
+  for z in failed:
+   direction,lo,hi,j,ret=z
+   if i<=j or i-j>30 or ret==-1:continue
+   if direction==1:
+    if C[i]>hi+E:z[4]=-1
+    elif H[i]>=lo and C[i]<lo and C[i]<O[i]:z[4]=i
+   else:
+    if C[i]<lo-E:z[4]=-1
+    elif L[i]<=hi and C[i]>hi and C[i]>O[i]:z[4]=i
+  for k,(hh,ll) in piv.items():
+   ph=[j for j in hh if j+k<i];pl=[j for j in ll if j+k<i]
+   # freeze prior pivot and counter-pivot at sweep; no lookahead
+   if ph and pl:
+    p=pl[-1];q=ph[-1]
+    if L[i]<L[p]-E and C[i]>L[p]+E and q>p:sweep[k]=(i,H[q],L[i],L[p])
+    if H[i]>H[q]+E and C[i]<H[q]-E and p>q:opposite_sweep[k]=(i,L[p],H[i],H[q])
+   if i in needed and k in sweep:
+    j,bos,ext,lev=sweep[k];f[f'sweepage{k}']=i-j;f[f'nobos{k}']=float(max(C[j:i+1])<=bos+E);f[f'sweepbroken{k}']=float(min(L[j:i+1])<ext-E);f[f'bosroom{k}']=(bos-C[i])/a
+   if i in needed and k in opposite_sweep:
+    j,bos,ext,lev=opposite_sweep[k];f[f'oppsweepage{k}']=i-j;f[f'oppbos{k}']=float(min(C[j:i+1])<bos-E);f[f'oppreclaim{k}']=float(max(C[j:i+1])>ext+E);f[f'oppdist{k}']=(ext-C[i])/a
+  if pdhl:
+   ph,pl=pdhl;upper=ph if s==1 else -pl
+   if H[i]>upper+E and C[i]<upper-E:opposite_sweep['pd']=(i,upper,H[i],upper)
+  if i not in needed:continue
+  same=[z for z in zones if z[0]==1 and z[3]<i];opp=[z for z in zones if z[0]==-1 and z[3]<i and z[2]>=C[i]]
+  f['opproom']=min([(z[1]-C[i])/a for z in opp],default=99.)
+  f['support']=float(any(L[i]<=z[2] and C[i]>z[2] for z in same))
+  for age in [5,10,20,30]:
+   f[f'ifvg_adverse{age}']=float(any(z[0]==1 and z[4]>0 and 0<=i-z[4]<=age and i-z[3]<=30 and C[i]<z[1] for z in failed))
+   f[f'ifvg_favour{age}']=float(any(z[0]==-1 and z[4]>0 and 0<=i-z[4]<=age and i-z[3]<=30 and C[i]>z[2] for z in failed))
+   f[f'failed_zone{age}']=float(any(z[0]==1 and 0<=i-z[3]<=age and z[4]!=-1 and C[i]<z[1] for z in failed))
+  if pdhl:
+   ph,pl=pdhl;upper=ph if s==1 else -pl;lower=pl if s==1 else -ph
+   if H[i]>upper+E and C[i]<upper-E:opposite_sweep['pd']=(i,upper,H[i],upper)
+   if 'pd' in opposite_sweep:
+    j,_,ext,lev=opposite_sweep['pd'];f['pdsweepage']=i-j;f['pdunreclaimed']=float(max(C[j:i+1])<lev+E);f['pdroom']=(lev-C[i])/a
+   f['pd_dist']=(upper-C[i])/a
+  for n in [15,30,60]:
+   if i<n:continue
+   hi=max(H[i-n:i]);lo=min(L[i-n:i]);f[f'pos{n}']=(C[i]-lo)/max(E,hi-lo);f[f'room{n}']=(hi-C[i])/a
+   f[f'eff{n}']=abs(C[i]-C[i-n])/max(E,np.abs(np.diff(C[i-n:i+1])).sum())
+   f[f'ext_sweep{n}']=float(any(H[j]>max(H[j-n:j])+E and C[j]<max(H[j-n:j])-E and max(C[j:i+1])<max(H[j-n:j])+E for j in range(max(n,i-10),i+1)))
+  out[i]=f
+ return out
+
+
+# Source: external_smc_rules.py :: matches
+def matches(r,q):
+ sc,name,conds=q;f=r['external'];setup=r['setup']
+ if not (sc=='ALL' or sc==setup or sc=='REVERSAL' and setup in ['REVERSAL_PULLBACK_RELEASE','STRUCTURE_REVERSAL','CISD_RECLAIM'] or sc=='SWEEP' and setup.startswith('SWEEP_')):return False
+ return le.matches(f,conds)
+
+
+# Source: htf_zones.py :: htf
+def htf(d,rows):
+ o,h,l,c,t,ix=d
+ for step in [5,15,30]:
+  O=o[::step];H=h.reshape(-1,step).max(1) if len(h)%step==0 else h[:len(h)//step*step].reshape(-1,step).max(1);L=l[:len(H)*step].reshape(-1,step).min(1);C=c[step-1:len(H)*step:step];O=O[:len(H)];A=np.maximum(E,np.array([np.mean((H-L)[max(0,j-5):j]) if j else H[0]-L[0] for j in range(len(H))]));zones=[]
+  # Zone creation requires displacement. OB uses the last opposing candle before the displacement, with a break of preceding 3 bars.
+  for j in range(2,len(H)):
+   for s in [1,-1]:
+    hh=H if s==1 else -L;ll=L if s==1 else -H;cc=s*C;oo=s*O
+    if ll[j]>hh[j-2]+.1*A[j] and cc[j-1]-oo[j-1]>=.8*A[j-1] and (cc[j-1]-oo[j-1])/max(E,hh[j-1]-ll[j-1])>=.6:zones.append(('FVG',s,hh[j-2],ll[j],j))
+    if j>=3 and cc[j]>max(hh[j-3:j]) and cc[j]-oo[j]>=A[j] and (cc[j]-oo[j])/max(E,hh[j]-ll[j])>=.65:
+     q=next((k for k in range(j-1,max(-1,j-5),-1) if cc[k]<oo[k]),None)
+     if q is not None:zones.append(('OB',s,ll[q],hh[q],j))
+  for r in rows:
+   if not r['qualified']:continue
+   i=ix[r['signal_time']];n=(i+1)//step;s=1 if r['side']=='CE' else -1;price=s*c[i];a=max(E,r['A']);f=r.setdefault('htf',{});tag=str(step)
+   for kind in ['FVG','OB']:
+    opp=[];same=[];invalid=[]
+    for typ,sd,lo,hi,j in zones:
+     if typ!=kind or j>=n or n-j>20:continue
+     start=(j+1)*step;end=i+1;cc=sd*c[start:end];hh=(h if sd==1 else -l)[start:end];ll=(l if sd==1 else -h)[start:end]
+     broken=any(cc<lo-E)
+     if sd==s:
+      if broken:invalid.append((lo,hi,j))
+      elif price>=lo:same.append((lo,hi,j))
+     elif not broken and -lo>=price:opp.append((-hi,-lo,j))
+    name=kind+tag
+    f[name+'_room']=min([(z[0]-price)/a for z in opp],default=99.)
+    f[name+'_inside']=float(any(z[0]<=price<=z[1] for z in opp))
+    f[name+'_support']=float(any((l[i] if s==1 else -h[i])<=z[1] and price>z[1] for z in same))
+    f[name+'_near_support']=float(any(0<=price-z[1]<=2*a for z in same))
+    f[name+'_failed']=float(any(0<=n-z[2]<=3 and price<z[0] for z in invalid))
+   if n>=4:
+    hh=H[:n] if s==1 else -L[:n];ll=L[:n] if s==1 else -H[:n];cc=s*C[:n];oo=s*O[:n];f['adverse'+tag]=float(np.all(np.diff(hh[-4:])<0) and np.all(np.diff(ll[-4:])<0));f['range_room'+tag]=(max(hh[-4:])-price)/a;f['adverse_body'+tag]=np.maximum(oo[-4:]-cc[-4:],0).sum()/max(E,np.abs(oo[-4:]-cc[-4:]).sum())
+ return rows
+
+
+# Source: htf_zones.py :: hit
+def hit(r,q):
+ sc,_,conds=q;z=r['setup'];return (sc=='ALL' or sc==z or sc=='REVERSAL' and z in ['REVERSAL_PULLBACK_RELEASE','STRUCTURE_REVERSAL','CISD_RECLAIM'] or sc=='SWEEP' and z.startswith('SWEEP_')) and le.matches(r.get('htf',{}),conds)
+
+
+# Source: continuation_rules.py :: features
+def features(d,rows,pdhl):
+ o,h,l,c,t,ix=d;A=np.maximum(E,np.array([np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0] for i in range(len(t))]));
+ for s in [1,-1]:
+  H=h if s==1 else -l;L=l if s==1 else -h;C=s*c;O=s*o
+  rr={ix[r['signal_time']]:r for r in rows if r['qualified'] and (r['side']=='CE')==(s==1)}
+  if not rr:continue
+  pivH=[j for j in range(3,len(t)-3) if H[j]>max(H[j-3:j]) and H[j]>=max(H[j+1:j+4])];pivL=[j for j in range(3,len(t)-3) if L[j]<min(L[j-3:j]) and L[j]<=min(L[j+1:j+4])]
+  ranges={n:[] for n in [15,30,60]};pd_events=[];zones=[]
+  for i in range(max(rr)+1):
+   a=A[i]
+   if i>=2 and L[i]>H[i-2]+.1*a and C[i-1]-O[i-1]>=.8*A[i-1] and (C[i-1]-O[i-1])/max(E,H[i-1]-L[i-1])>=.6:zones.append((H[i-2],L[i],i))
+   zones=[z for z in zones if i-z[2]<=60 and C[i]>=z[0]-E]
+   for n,ev in ranges.items():
+    if i>=n:
+     low=min(L[i-n:i]);high=max(H[i-n:i]);
+     # Freeze prior external range on displacement break; wait for a separate retest.
+     if C[i]<low-E and C[i-1]>=low and O[i]-C[i]>=.8*a:ev.append([i,low,0,0])
+     if C[i]>high+E and C[i-1]<=high and C[i]-O[i]>=.8*a:ev.append([i,high,1,0])
+    for z in ev:
+     j,lev,kind,status=z
+     if i<=j or status<0:continue
+     if kind==0:
+      if C[i]>lev+.25*a:z[3]=-1
+      elif H[i]>=lev-.25*a and C[i]<lev and C[i]<O[i]:z[3]=i
+     else:
+      # failed bullish breakout, then resistance retest after close back inside
+      if status==0 and C[i]<lev-E:z[3]=1 # failed state marker
+      elif status==1 and H[i]>=lev-.25*a and C[i]<lev and C[i]<O[i]:z[3]=i
+      elif status>0 and C[i]>lev+.25*a:z[3]=-1
+    ranges[n]=[z for z in ev if i-z[0]<=30 and z[3]>=0]
+   if pdhl:
+    upper=pdhl[0] if s==1 else -pdhl[1]
+    if H[i]>upper+E and C[i]<upper-E:
+     ps=[j for j in pivL if j+3<i]
+     if ps:pd_events.append((i,H[i],L[ps[-1]],upper))
+    pd_events=[z for z in pd_events if i-z[0]<=60 and H[i]<=z[1]+E]
+   if i not in rr:continue
+   f={};r=rr[i];r['continuation']=f
+   for n,ev in ranges.items():
+    for kind,name in [(0,'oppbreak'),(1,'failedbreak')]:
+     opts=[z for z in ev if z[2]==kind and z[3]>1 and i-z[3]<=10 and C[i]<z[1]]
+     if opts:
+      z=min(opts,key=lambda z: z[1]-C[i]);f[name+str(n)+'_room']=(z[1]-C[i])/a;f[name+str(n)+'_age']=i-z[3]
+   for j,ext,bos,lev in pd_events:
+    if min(C[j:i+1])<bos-E and C[i]<bos:
+     f['pd_bos']=1;f['pd_bos_room']=(bos-C[i])/a;f['pd_age']=i-j
+   # Latest confirmed up impulse with prior pivot low, then a pullback. All pivots confirmed by signal.
+   hp=[j for j in pivH if j+3<=i];lp=[j for j in pivL if j+3<=i]
+   if hp:
+    q=hp[-1];ps=[j for j in lp if j<q]
+    if ps:
+     p=ps[-1];lo=L[p];hi=H[q];span=hi-lo
+     if span>=3*a and i-q<=30 and q-p<=60:
+      ret=min(L[q+1:i+1],default=hi);depth=(hi-ret)/span
+      f['fib_depth']=depth;f['fib_close']=(hi-C[i])/span;f['fib_size']=span/a
+      f['fib_support']=float(any(z[2]>=p and z[2]<=q and ret<=z[1] and C[i]>z[1] for z in zones))
+      f['fib_invalid']=float(ret<lo-E)
+   f['support']=float(any(L[i]<=z[1] and C[i]>z[1] for z in zones if z[2]<i))
+ return rows
+
+
+# Source: continuation_rules.py :: match
+def match(r,q):
+ sc,_,conds=q;z=r['setup'];return (sc=='ALL' or sc==z or sc=='REVERSAL' and z in ['REVERSAL_PULLBACK_RELEASE','STRUCTURE_REVERSAL','CISD_RECLAIM'] or sc=='SWEEP' and z.startswith('SWEEP_')) and le.matches(r.get('continuation',{}),conds)
+
+
+# Source: protected_smc_rules.py :: structural
+def structural(r,d,p):
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;C=s*c;O=s*o;A=max(E,r['A']);f={};z=r.get('continuation',{});e=r.get('external',{})
+ # external structure from confirmed pivots, with actual close-through (not simply declining highs).
+ for k in [3,5,8]:
+  hs=[j for j in range(k,i-k+1) if H[j]>max(H[j-k:j]) and H[j]>=max(H[j+1:j+k+1])];ls=[j for j in range(k,i-k+1) if L[j]<min(L[j-k:j]) and L[j]<=min(L[j+1:j+k+1])]
+  if not hs or not ls:continue
+  # most recent protected swing high that produced an adverse break of a confirmed swing low
+  for j in reversed(hs):
+   lows=[q for q in ls if q+k<=j]
+   if not lows:continue
+   q=lows[-1];breaks=[v for v in range(j+1,i+1) if C[v]<L[q]-E and O[v]-C[v]>=.5*A]
+   if not breaks:continue
+   b=breaks[0]
+   if max(C[b:i+1])>H[j]+E:break
+   f[f'protected{k}']=1;f[f'room{k}']=(H[j]-C[i])/A;f[f'age{k}']=i-b
+   span=H[j]-min(L[b:i+1]);f[f'retrace{k}']=(C[i]-min(L[b:i+1]))/max(E,span)
+   f[f'compression{k}']=abs(C[i]-C[b])/max(E,np.abs(np.diff(C[b:i+1])).sum());break
+ # prior-day liquidity sweep then displacement below a confirmed pre-sweep low. Require subsequent failed reclaim.
+ if p:
+  lev=p[0] if s==1 else -p[1]
+  for j in range(max(5,i-60),i):
+   if H[j]<=lev+E or C[j]>=lev-E:continue
+   lows=[q for q in range(3,j-2) if L[q]<min(L[q-3:q]) and L[q]<=min(L[q+1:q+4])]
+   if not lows:continue
+   bos=L[lows[-1]];bb=[v for v in range(j+1,i+1) if C[v]<bos-E and O[v]-C[v]>=.5*A]
+   if not bb or max(C[j:i+1])>H[j]+E:continue
+   b=bb[0];f['pd_failed_retest']=float(any(H[v]>=bos-.5*A and C[v]<bos and C[v]<O[v] for v in range(b+1,i+1)));f['pd_room']=(bos-C[i])/A;f['pd_age']=i-b
+ # existing Fibonacci impulse anchors; use deep retracement together with opposing structure, not fib alone
+ for key in ['fib_depth','fib_close','fib_support','fib_invalid','fib_size','support']:f[key]=z.get(key,np.nan)
+ f['opp_ifvg']=e.get('ifvg_adverse20',0);f['opp_zone']=e.get('opproom',99)
+ return f
+
+
+# Source: opposite.py :: context
+def context(r,d,pdhl):
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;C=s*c;O=s*o;A=r['A'];f={}
+ # Retest of a previously broken external range: close beyond frozen level, then separate retest.
+ for n in [15,30,60]:
+  f['retest'+str(n)]=False
+  for j in range(max(n,i-15),i):
+   lev=max(H[j-n:j]);a=np.mean((h-l)[max(0,j-10):j]);
+   if C[j]>lev+E and C[j-1]<=lev and C[j]-O[j]>=.8*a and min(C[j+1:i+1])>=lev-E and L[i]<=lev+.25*A and C[i]>lev and C[i]>O[i]:f['retest'+str(n)]=True
+ # Sweep PD low in desired direction, followed by BOS of already-confirmed opposing swing.
+ f['pd_mss']=False
+ if pdhl:
+  lower=pdhl[1] if s==1 else -pdhl[0]
+  for j in range(max(7,i-45),i):
+   if L[j]<lower-E and C[j]>lower+E:
+    piv=[q for q in range(max(3,j-60),j-3) if H[q]>max(H[q-3:q]) and H[q]>=max(H[q+1:q+4])]
+    if piv and min(L[j+1:i+1])>=L[j]-E and C[i]>H[piv[-1]]+E:f['pd_mss']=True
+ # Check failed breakout on opposite side, and genuine OTE retest of active FVG.
+ cp=dict(r,side='PE' if s==1 else 'CE');features(d,[cp],pdhl);f['opposite_failure']=any(cp.get('continuation',{}).get('failedbreak'+str(n)+'_room',99)<=2 for n in [15,30,60]);features(d,[r],pdhl);z=r['continuation'];f['ote']=.62<=z.get('fib_depth',-1)<=.79 and z.get('fib_support',0)==1
+ return f
+
+
+# Source: ifvg_entries.py :: candidate_rows
+def candidate_rows(day,d):
+ o,h,l,c,t,ix=d;out=[]
+ # Independent new IFVG pattern: opposing gap forms, is broken by a displacement close,
+ # a separate candle retests it and closes beyond its former far edge. Require prior known swing break.
+ for s in [1,-1]:
+  O=s*o;C=s*c;H=h if s==1 else -l;L=l if s==1 else -h;A=np.maximum(E,np.array([np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0] for i in range(len(t))]));zones=[];inv=[]
+  for i in range(3,len(t)-1):
+   if t[i+1]>='15:00':break
+   if H[i]<L[i-2]-.1*A[i] and O[i-1]-C[i-1]>=.8*A[i-1] and (O[i-1]-C[i-1])/max(E,H[i-1]-L[i-1])>=.6:zones.append((H[i],L[i-2],i))
+   new=[]
+   for lo,hi,j in zones:
+    if i-j>30:continue
+    if C[i]>hi+E:
+     if C[i]-O[i]>=A[i] and (C[i]-O[i])/max(E,H[i]-L[i])>=.65 and i>=5 and C[i]>max(H[i-5:i])+E:inv.append((lo,hi,i,j))
+    else:new.append((lo,hi,j))
+   zones=new;keep=[]
+   for lo,hi,j,orig in inv:
+    if i-j>15 or C[i]<lo-E:continue
+    if i<=j or i<10:keep.append((lo,hi,j,orig));continue
+    if L[i]<=hi and C[i]>hi and C[i]>O[i] and C[i]>H[i-1]+E:
+     body=C[i]-O[i];bp=body/max(E,H[i]-L[i]);sl= min(L[i],lo)-.05;risk=s*o[i+1]-sl
+     if body>=.8*A[i] and bp>=.6 and 0<risk<=25 and risk/A[i]<=2.5:
+      # Frozen confirmation structure and early day opening range requirement.
+      if C[i]>H[0] and max(H[:i+1])>H[0]:
+       daypos=(C[i]-min(L[:i+1]))/max(A[i],max(H[:i+1])-min(L[:i+1]));cp=(C[i]-min(L[max(0,i-20):i+1]))/max(A[i],max(H[max(0,i-20):i+1])-min(L[max(0,i-20):i+1]));out.append(dict(date=day,signal_time=t[i],entry_time=t[i+1],side='CE' if s==1 else 'PE',pullback=1,entry=o[i+1],sl=s*sl,reference=t[i],setup='IFVG_RETEST',rules='',F_matches='',J_matches='',qualified=True,A=A[i],body_A=body/A[i],bodypct=bp,daypos=daypos,clpos20=cp,risk_A=risk/A[i],compressed_entry=le.compressed_entry(dict(signal_time=t[i],side='CE' if s==1 else 'PE'),d),consolidation_veto=False,range_rejection_matches='',ifvg_age=i-j))
+     # one attempt per inversion
+     continue
+    keep.append((lo,hi,j,orig))
+   inv=keep
+ # deduplicate possible overlapping inversion zones
+ return list({(r['signal_time'],r['side']):r for r in out}.values())
+
+
+# Source: exits.py :: make_cls
+def make_cls(cfg,pdhl):
+ scope,typ,mfe,keep,disp,action=cfg
+ class Position(Base):
+  def __init__(self,r,k,m):super().__init__(r,k,m);self.smc_targets=None;self.smc_rejected={}
+  def close_bar(self,o,h,l,c,i):
+   super().close_bar(o,h,l,c,i)
+   if self.pending or (scope!='ALL' and scope!=self.r['setup'] and not(scope=='REVERSAL' and self.r['setup'] in ('REVERSAL_PULLBACK_RELEASE','CISD_RECLAIM','STRUCTURE_REVERSAL')) and not(scope=='SWEEP' and self.r['setup'].startswith('SWEEP_'))):return
+   s=self.s;O=s*o;C=s*c;H=h if s==1 else -l;L=l if s==1 else -h;k=self.k;e=s*self.entry;A=max(E,self.r['A']);gain=C[i]-e
+   if self.smc_targets is None:
+    level=None
+    if typ.startswith('range'):
+     n=int(typ[5:]);level=max(H[k-n:k]) if k>=n else None
+    elif typ=='previous_day':level=(pdhl[0] if s==1 else -pdhl[1]) if pdhl else None
+    else:
+     p=[H[j] for j in range(max(5,k-90),k-5) if H[j]>max(H[j-5:j]) and H[j]>=max(H[j+1:j+6]) and H[j]>e];level=min(p) if p else None
+    self.smc_targets=level if level is not None and level>e+E else False
+   level=self.smc_targets
+   if level is False or gain<2:return
+   if H[i]>level+E and C[i]<level-E:self.smc_rejected[typ]=(i,level,H[i])
+   if typ not in self.smc_rejected:return
+   j,level,ext=self.smc_rejected[typ]
+   if i-j>5 or max(C[j:i+1])>ext+E or not(i==j or C[i]<L[j]-E):return
+   if self.peak<mfe-E or gain<keep+2-E or (O[i]-C[i])/A<disp:return
+   if action=='lock' and s*(self.stop-self.entry)<keep+2-E:self.stop=self.entry+s*(keep+2);self.sr='SMC_LIQUIDITY_TARGET_LOCK'
+   elif action=='exit':self.pending='SMC_LIQUIDITY_TARGET_EXIT'
+ return Position
+
+
+# Source: research_entries.py :: detect
+def detect(day,d):
+ o,h,l,c,t,ix=d;N=len(t);A=np.maximum(E,np.array([np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0] for i in range(N)]));out=[]
+ for s in [1,-1]:
+  O=s*o;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c
+  ph=[j for j in range(3,N-3) if H[j]>max(H[j-3:j]) and H[j]>=max(H[j+1:j+4])];pl=[j for j in range(3,N-3) if L[j]<min(L[j-3:j]) and L[j]<=min(L[j+1:j+4])]
+  zones=[];db=[];ranges=[];seen_db=set();seen_range=set()
+  def add(i,setup,j,meta):
+   body=Z[i]-O[i];bp=body/max(E,H[i]-L[i]);risk=s*o[i+1]-L[i]
+   if not (({'SMC_NEW_FVG':.7,'SMC_NEW_DOUBLE':.65,'SMC_NEW_RANGE':1.0}[setup])*A[i]<=body and bp>=.45 and 0<risk<=30 and risk/A[i]<=2.5 and (setup=='SMC_NEW_FVG' or Z[i]>H[0])):return False
+   daypos=(Z[i]-min(L[:i+1]))/max(A[i],max(H[:i+1])-min(L[:i+1]));cp=(Z[i]-min(L[max(0,i-20):i+1]))/max(A[i],max(H[max(0,i-20):i+1])-min(L[max(0,i-20):i+1]));out.append(dict(date=day,signal_time=t[i],entry_time=t[i+1],side='CE' if s==1 else 'PE',pullback=1,entry=o[i+1],sl=s*L[i],reference=t[j],setup=setup,rules='',F_matches='',J_matches='',qualified=True,A=A[i],body_A=body/A[i],bodypct=bp,daypos=daypos,clpos20=cp,risk_A=risk/A[i],compressed_entry=False,consolidation_veto=False,range_rejection_matches='',**meta));return True
+  for i in range(15,N-1):
+   if t[i+1]>='15:00':break
+   a=A[i];body=Z[i]-O[i];bp=body/max(E,H[i]-L[i]);j=i-1
+   # displacement FVG following a real break of a prior confirmed swing or 15-bar range
+   if L[i]>H[i-2]+.1*a and Z[j]-O[j]>=1.0*A[j] and (Z[j]-O[j])/max(E,H[j]-L[j])>=.6:
+    pivot=[q for q in ph if j-40<=q and q+3<j];level=H[pivot[-1]] if pivot else max(H[max(0,j-15):j]);broke=any(Z[k]>level+E for k in [j,i]) and Z[j-1]<=level+E
+    if broke or Z[j]>max(H[max(0,j-15):j])+E:zones.append([i,H[i-2],L[i],-1])
+   # double bottom/ top known only once second pivot confirmed. Freeze neckline.
+   q=i-3
+   if q in pl:
+    for p in reversed([p for p in pl if 10<=q-p<=60]):
+     neck=max(H[p+1:q]);depth=neck-max(L[p],L[q]);tol=abs(L[p]-L[q])/max(A[q],E)
+     if tol<=1.0 and depth>=3*A[q] and min(L[p:q+1])>=min(L[p],L[q])-.25*A[q]:
+      db.append([p,q,neck,-1,-1,tol,depth/A[q]]);break
+   # range frozen before displacement. repeated touches, inefficient sideways travel
+   for n in [20,30]:
+    if i<n:continue
+    hi=max(H[i-n:i]);lo=min(L[i-n:i]);eff=abs(Z[i-1]-Z[i-n])/max(E,np.abs(np.diff(Z[i-n:i])).sum());width=(hi-lo)/a
+    touches=H[i-n:i]>=hi-.6*a;tests=int(touches[0])+int(np.sum(touches[1:]&~touches[:-1]))
+    if Z[i]>hi+.1*a and body>=1.0*a and bp>=.6 and eff<=.30 and width<=6 and tests>=2:
+     if not any(i-x[0]<=4 and abs(hi-x[1])<=a for x in ranges):ranges.append([i,hi,lo,-1,eff,width,tests])
+   # pullback reference: opposing candle breaks previous directional candle low (wick/body)
+   if Z[i]<O[i]:
+    pp=[k for k in range(max(0,i-4),i) if Z[k]>O[k]]
+    pb=bool(pp and L[i]<L[pp[-1]]-E)
+   else:pb=False
+   # FVG touch plus directional reclaim; reference may be retest candle itself or prior pullback candle.
+   live=[]
+   for zi,lo,hi,ref in zones:
+    if i-zi>20 or Z[i]<lo-E:continue
+    if i>zi and L[i]<=hi+E and L[i]>=lo-.5*a:ref=i
+    if ref>=0 and i>=ref and i-ref<=4 and Z[i]>hi and Z[i]>O[i] and Z[i]>H[max(ref-1,0)]+E and (i==ref or Z[i]>H[ref]+E):
+     if add(i,'SMC_NEW_FVG',min(ref,i-1),dict(age=i-zi,quality=(hi-lo)/a,level=s*hi,origin=t[zi])):continue
+    live.append([zi,lo,hi,ref])
+   zones=live
+   keep=[]
+   for p,q,neck,b,ref,tol,depth in db:
+    if i-q>60 or L[i]<min(L[p],L[q])-.5*a:continue
+    if b<0 and Z[i]>neck+E:b=i
+    if b>=0:
+     if i-b>20 or Z[i]<neck-.5*a:continue
+     if i>b and pb:ref=i
+     if ref>=0 and i>ref and i-ref<=5 and Z[i]>H[ref]+E and Z[i]>neck+E:
+      if add(i,'SMC_NEW_DOUBLE',ref,dict(age=i-b,quality=depth,level=s*neck,origin=t[q],bottom_tol=tol)):continue
+    keep.append([p,q,neck,b,ref,tol,depth])
+   db=keep
+   keep=[]
+   for b,level,lo,ref,eff,width,tests in ranges:
+    if i-b>15 or Z[i]<level-.5*a:continue
+    if i>b and pb:ref=i
+    if ref>=0 and i>ref and i-ref<=5 and Z[i]>H[ref]+E and Z[i]>level+E:
+     if add(i,'SMC_NEW_RANGE',ref,dict(age=i-b,quality=tests,level=s*level,origin=t[b],range_eff=eff,range_width=width)):continue
+    keep.append([b,level,lo,ref,eff,width,tests])
+   ranges=keep
+ return list({(r['setup'],r['signal_time'],r['side']):r for r in out}.values())
+
+
+# Source: research_entries.py :: guard
+def guard(d,rs,p):
+ # existing global filters; map new setups to corresponding existing scope for SMC checks,
+ # while keeping independent trigger qualification. Also check CORE R/F/J entry guards explicitly.
+ o,h,l,c,t,ix=d;accepted=[];aud=[]
+ from types import SimpleNamespace
+ eng=le.eng;eng.groups.clear();eng.groups[rs[0]['date']]=d;bars={rs[0]['date']:((o,h,l,c),ix)}
+ for r in rs:
+  r['compressed_entry']=le.compressed_entry(r,d);r['lock_features']=le.feat(r,d);i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;j=ix[r['reference']];rr=SimpleNamespace(**r);risk=abs(r['entry']-r['sl']);reasons=[]
+  rules=[x for x in eng.fs.fw.restored_filters(o,h,l,c,i,s,1,risk,j) if int(x[1:])<=4];f=eng.fs.features(rr)
+  for name,spec in eng.R.items():
+   if all({'<=':f[key]<=(f[v] if isinstance(v,str) else v)+eng.E,'>=':f[key]>=(f[v] if isinstance(v,str) else v)-eng.E,'>':f[key]>(f[v] if isinstance(v,str) else v)+eng.E,'==':f[key]==(f[v] if isinstance(v,str) else v)}[op] for key,op,v in spec):rules.append('R'+name)
+  F=eng.fg.block_entry(rr,bars);J=eng.jg.matched_rules(eng.jg.features(rr,bars),eng.JR)
+  reasons+=rules+F+J
+  mapped=dict(r,setup='CORE' if r['setup']=='SMC_NEW_RANGE' else 'REVERSAL_PULLBACK_RELEASE')
+  if le.consolidation_veto(mapped,d):reasons+=['consolidation']
+  reasons+=le.matched_rules(mapped,d)
+  if any(le.blocked(mapped,d,q) for q in le.RULES):reasons+=['L3/L4']
+  reasons += ['L'+str(k+5) for k,(sc,sp) in enumerate(le.SPECS) if (sc=='ALL' or sc==mapped['setup']) and le.matches(r['lock_features'],sp)]
+  f=le.next_features(r,d)
+  if any((sc=='ALL' or sc==mapped['setup']) and le.matches(f,sp) for sc,sp in le.NEXT_SPECS):reasons+=['L9/L10']
+  if set(reasons)-({'R16','L5','L6'} if r['setup']=='SMC_NEW_FVG' else {'R9','R10'} if r['setup']=='SMC_NEW_DOUBLE' else set()):
+   r['guard_reasons']=';'.join(reasons);aud.append(r);continue
+  r['external']=dayfeatures(d,p,s,{i})[i];mapped['external']=r['external'];htf(d,[mapped]);r['htf']=mapped['htf']
+  reasons += ['SMC'+str(k+1) for k,q in enumerate(C['entry_rules']) if matches(mapped,q)]
+  reasons += ['SMC'+str(k+4) for k,q in enumerate(C['htf_rules']) if hit(mapped,q)]
+  features(d,[mapped],p);r['continuation']=mapped['continuation']
+  if any(match(mapped,q) for q in Q7):reasons+=['SMC7']
+  f=structural(mapped,d,p)
+  reasons += ['SMC'+str(k+9) for k,(sc,q) in enumerate(Q9) if (sc=='ALL' or sc==mapped['setup']) and le.matches(f,q)]
+  r['guard_reasons']=';'.join(reasons);aud.append(r)
+  if not reasons:accepted.append(r)
+ return accepted,aud
+
+def new_setup_features(r,d):
+ f=dict(r['lock_features']); f.update({k:r.get(k,np.nan) for k in ['daypos','age','quality','bottom_tol','range_eff','range_width','clpos20']});f={k:(np.nan if v=='' else v) for k,v in f.items()};o,h,l,c,t,ix=d;i=ix[r['signal_time']];j=ix[r['origin']];ref=ix[r['reference']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;O=s*o;A=r['A'];level=s*r['level'];f.update(level_extension=(Z[i]-level)/A,ref_level_dist=(L[ref]-level)/A,ref_opp_body=(O[ref]-Z[ref])/A,origin_progress=(Z[i]-Z[j])/A,opp_since_origin=float(np.sum(np.maximum(0,O[j:i]-Z[j:i]))/max(.001,np.sum(abs(O[j:i]-Z[j:i])))),origin_eff=abs(Z[i]-Z[j])/max(.001,np.abs(np.diff(Z[j:i+1])).sum()),pullback_age=i-ref,prior_touch_count=int(np.sum((L[j+1:i]<=level+.2*A)&(Z[j+1:i]>=level))),prior_close_beyond=int(np.sum(Z[j+1:i]<level)),displacement_before_origin=(Z[j]-Z[max(0,j-2)])/A);return f
+
+def finite_match(f,qs):return all(np.isfinite(f.get(k,np.nan)) and (f[k]>=v if op=='>=' else f[k]<=v) for k,op,v in qs)
+
+def basefeat(r,d):
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];ref=min(i,ix.get(r['reference'],max(0,i-1)));s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;O=s*o;v=max(0,i-10);u=max(0,i-5);w=max(0,i-15);A=max(.001,np.mean((h-l)[v:i]) if i else h[0]-l[0]);return dict(shift=(Z[i]-O[i])/A,wick=(H[i]-max(Z[i],O[i]))/max(.001,H[i]-L[i]),close_break=(Z[i]-H[ref])/A,delay=i-ref,opposition=sum(np.maximum(0,O[u:i]-Z[u:i]))/max(.001,sum(abs(O[u:i]-Z[u:i]))),progress=(Z[i]-Z[v])/A,room=(max(H[w:i+1])-Z[i])/A,daypos=(Z[i]-min(L[:i+1]))/max(.001,max(H[:i+1])-min(L[:i+1])),eff=abs(Z[i]-Z[v])/max(.001,sum(abs(np.diff(Z[v:i+1])))),refwick=(min(Z[ref],O[ref])-L[ref])/max(.001,H[ref]-L[ref]),opposite_impulse=max(np.maximum(0,O[u:i]-Z[u:i]),default=0)/A,fail=sum(H[j]>max(H[max(0,j-5):j]) and Z[j]<=max(H[max(0,j-5):j]) for j in range(max(1,v),i)),inside=sum(H[j]<=H[j-1] and L[j]>=L[j-1] for j in range(max(1,v),i)),overlap=sum(max(0,min(H[j],H[j-1])-max(L[j],L[j-1]))/max(.001,H[j]-L[j]) for j in range(max(1,v),i))/max(1,i-max(1,v)),retest_fail=sum(Z[j]<H[ref] for j in range(ref+1,i)))
+
+def round4_feat(r,d):
+ f=basefeat(r,d);o,h,l,c,t,ix=d;i=ix[r['signal_time']];ref=min(i,ix.get(r['reference'],max(0,i-1)));s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;v=max(0,i-10);u=max(0,i-5);w=max(0,i-20);A=max(.001,np.mean((h-l)[v:i]) if i else h[0]-l[0]);f.update(compression=(max(H[v:i])-min(L[v:i]))/A if i else 0,prior_room=(max(H[w:i])-Z[i])/A if i else 0,close_loc=(Z[i]-L[i])/max(.001,H[i]-L[i]),prior_break=(Z[i]-max(H[v:i]))/A if i else 0,adverse_close=sum(Z[j]<Z[j-1] for j in range(max(1,u),i)),ref_outside=(max(H[v:ref])-H[ref])/A if ref>v else 0,pb_overlap=sum(max(0,min(H[j],H[ref])-max(L[j],L[ref]))/max(.001,H[j]-L[j]) for j in range(ref+1,i))/max(1,i-ref-1));gaps=[]
+ for j in range(max(2,w),i):
+  if H[j]<L[j-2] and max(H[j+1:i+1])<L[j-2] and L[j-2]>=Z[i]:gaps.append(max(0,H[j]-Z[i])/A)
+ f['opp_gap_room']=min(gaps,default=np.inf);return f
+
+def round5_feat(r,d):
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;O=s*o;v=max(0,i-10);A=max(.001,np.mean((h-l)[v:i]) if i else h[0]-l[0]);f=round4_feat(r,d);ref=min(i,ix.get(r['reference'],max(0,i-1)));f.update(ob_dist=np.inf,ob_strength=0,ob_reject=0,opp5_gap=np.inf,opp5_body=0,opp5_bos=0,protected_room=-np.inf,internal_trap=0,sweep_fail=0,sweep_depth=0)
+ for j in range(max(6,i-35),i):
+  k=j-1
+  if Z[k]<=O[k] or O[j]-Z[j]<1.2*A or Z[j]>=min(L[j-5:j]) or max(Z[j+1:i+1],default=-np.inf)>H[k]:continue
+  dist=max(0,L[k]-Z[i])/A
+  if dist<f['ob_dist']:
+   f['ob_dist']=dist;f['ob_strength']=(O[j]-Z[j])/A;f['ob_reject']=int(H[i]>=L[k] and Z[i]<L[k])
+ piv=[j for j in range(max(2,i-40),i-1) if H[j]>max(H[j-2:j]) and H[j]>=max(H[j+1:j+3])]
+ for j in reversed(piv):
+  if j>=ref or max(Z[j+1:i+1],default=-np.inf)>H[j]:continue
+  if H[j]>=Z[i]:
+   f['protected_room']=(H[j]-Z[i])/A;f['internal_trap']=int(H[ref]<H[j] and H[i]<=H[j]);break
+ for j in piv:
+  for k in range(max(j+3,i-7),i+1):
+   if H[k]>H[j] and Z[k]<H[j] and max(Z[k:i+1])<H[j]:f['sweep_fail']=1;f['sweep_depth']=max(f['sweep_depth'],(H[k]-H[j])/A)
+ b=[]
+ for j in range(max(4,i-65),i+1):
+  if int(t[j][-2:])%5!=4:continue
+  if int(t[j][:2])*60+int(t[j][-2:])-(int(t[j-4][:2])*60+int(t[j-4][-2:]))!=4:continue
+  b.append((O[j-4],max(H[j-4:j+1]),min(L[j-4:j+1]),Z[j]))
+ if b:
+  oo,hh,ll,zz=b[-1];f['opp5_body']=max(0,oo-zz)/A
+  if len(b)>=4:f['opp5_bos']=int(zz<min(x[2] for x in b[-4:-1]))
+ for j in range(2,len(b)):
+  a,bh,bl,z=b[j];far=b[j-2][2]
+  if bh<far and max([x[1] for x in b[j+1:]]+[H[i]])<far and Z[i]<far:f['opp5_gap']=min(f['opp5_gap'],max(0,bh-Z[i])/A)
+ return f
+
+def round6_feat(r,d):
+    """Recovered protected swing and failed FVG features (1686/1686 archived rows).
+    Confirmed two-left/two-right pivots; only data available at signal close.
+    Pair a pivot low with its immediately preceding confirmed pivot high, then
+    use the latest close below that low within 15 bars without high reclaim.
+    Direction is mirrored for PE. No historical trade IDs or saved features.
+    """
+    o,h,l,c,t,ix=d;i=ix[r['signal_time']];sd=1 if r['side']=='CE' else -1
+    H=h if sd==1 else -l;L=l if sd==1 else -h;O=sd*o;Z=sd*c;f=basefeat(r,d)
+    A=max(.001,np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0])
+    f.update(protected_failed=0,protected_distance=np.inf,opp_bos=0,failed_fvg=0)
+    ph=[j for j in range(max(2,i-40),i-1) if H[j]>max(H[j-2:j]) and H[j]>=max(H[j+1:j+3])]
+    pl=[j for j in range(max(2,i-40),i-1) if L[j]<min(L[j-2:j]) and L[j]<=min(L[j+1:j+3])]
+    for q in reversed(pl):
+        hs=[j for j in ph if j<q]
+        if not hs:continue
+        j=hs[-1]
+        if Z[i]>=H[j]:continue
+        br=[k for k in range(q+3,i) if Z[k]<L[q]]
+        if not br:continue
+        k=br[-1]
+        if i-k>15 or max(Z[k:i+1])>=H[j]:continue
+        f.update(protected_failed=1,protected_distance=(H[j]-Z[i])/A,opp_bos=int(O[k]-Z[k]>=A))
+        break
+    for j in range(max(2,i-30),i):
+        if L[j]>H[j-2] and Z[j-1]-O[j-1]>=A and Z[i]<L[j]:
+            if any(Z[k]<H[j-2] and max(Z[k:i+1])<L[j] for k in range(j+1,i)):
+                f['failed_fvg']=1;break
+    return f
+
+def round7_pullback_feat(r,d):
+    """Recovered failed earlier pullback count; 1686/1686 reference feature rows match."""
+    o,h,l,c,t,ix=d;i=ix[r['signal_time']];sd=1 if r['side']=='CE' else -1
+    H=h if sd==1 else -l;L=l if sd==1 else -h;O=sd*o;Z=sd*c;f=basefeat(r,d)
+    count=0
+    for j in range(max(1,i-25),i):
+        if not (Z[j]<O[j] and Z[j-1]>O[j-1] and L[j]<L[j-1]):continue
+        k=next((q for q in range(j+1,min(i,j+6)) if Z[q]>H[j]),None)
+        if k is not None and min(Z[k+1:i],default=np.inf)<L[j]:count+=1
+    f['failed_pullbacks']=count
+    return f
+
+def round7_feat(r,d):
+    return {**round6_feat(r,d),**round7_pullback_feat(r,d)}
+
+def round8_feat(r,d):
+    """Recovered completed 5-minute features; 1667/1667 snapshot matches for all selected inputs."""
+    o,h,l,c,t,ix=d;i=ix[r['signal_time']];sd=1 if r['side']=='CE' else -1
+    H=h if sd==1 else -l;L=l if sd==1 else -h;O=sd*o;Z=sd*c;f=basefeat(r,d)
+    f.update(htf_opp_fvg=np.inf,htf_failed_fvg=0,htf_range_overlap=0.,htf_opp_sweep=0)
+    b=[]
+    for j in range(max(4,i-120),i+1):
+        if int(t[j][-2:])%5!=4:continue
+        if int(t[j][:2])*60+int(t[j][-2:])-int(t[j-4][:2])*60-int(t[j-4][-2:])!=4:continue
+        b.append((O[j-4],max(H[j-4:j+1]),min(L[j-4:j+1]),Z[j]))
+    if len(b)<6:return f
+    bo,bh,bl,bc=np.array(b).T;n=len(b);A=max(.001,np.mean((bh-bl)[-7:-1]))
+    hh=bh[-6:-1];ll=bl[-6:-1]
+    f['htf_range_overlap']=float(np.mean(np.maximum(0,np.minimum(hh[1:],hh[:-1])-np.maximum(ll[1:],ll[:-1]))/np.maximum(.001,hh[1:]-ll[1:])))
+    for q in range(2,n):
+        if bh[q]<bl[q-2] and bo[q-1]-bc[q-1]>=.8*A and max(bc[q+1:],default=-np.inf)<bl[q-2] and Z[i]<bl[q-2]:
+            f['htf_opp_fvg']=min(f['htf_opp_fvg'],max(0,bh[q]-Z[i])/A)
+        if bl[q]>bh[q-2] and bc[q-1]-bo[q-1]>=.8*A and min(bc[q+1:],default=np.inf)<bh[q-2] and Z[i]<bl[q]:
+            f['htf_failed_fvg']=1
+    for k in range(1,n-2):
+        if bh[k]<=bh[k-1] or bh[k]<bh[k+1]:continue
+        lev=bh[k]
+        for j in range(max(k+2,n-5),n):
+            if bh[j]>lev and bc[j]<lev and Z[i]<lev:f['htf_opp_sweep']=1
+    return f
+
+def round9_feat(r,d):
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;O=s*o;A=max(.001,np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0]);f=basefeat(r,d)
+ f.update(or5_trap=0,or15_trap=0,or5_retest=0,or15_retest=0,or5_dist=np.inf,or15_dist=np.inf,failed_swing_retest=0,failed_swing_dist=np.inf,failed_swing_displacement=0,opposing_engulf_retest=0,engulf_room=np.inf,engulf_body=0,double_sweep=0)
+ for n in (5,15):
+  if i<n+3 or t[0]!='09:15':continue
+  hi=max(H[:n]);f[f'or{n}_dist']=max(0,hi-Z[i])/A
+  for j in range(max(n,i-35),i-1):
+   if Z[j]<=hi:continue
+   inv=[k for k in range(j+1,i) if Z[k]<hi]
+   if inv and Z[i]<hi and max(Z[inv[-1]:i+1])<hi:
+    f[f'or{n}_trap']=1
+    if any(H[k]>=hi and Z[k]<hi for k in range(inv[-1]+1,i+1)):f[f'or{n}_retest']=1
+  if any(H[j]>hi and Z[j]<hi and max(Z[j:i+1])<hi for j in range(max(n,i-15),i)):f[f'or{n}_trap']=1
+ for j in range(max(2,i-50),i-3):
+  if not (L[j]<min(L[j-2:j]) and L[j]<=min(L[j+1:j+3])):continue
+  lev=L[j];br=[k for k in range(j+3,i) if Z[k]<lev and O[k]>=lev and O[k]-Z[k]>=A]
+  if not br:continue
+  k=br[-1]
+  if i-k>15 or max(Z[k:i+1])>=lev:continue
+  if any(H[m]>=lev and Z[m]<lev for m in range(k+1,i+1)):
+   f['failed_swing_retest']=1;f['failed_swing_dist']=min(f['failed_swing_dist'],(lev-Z[i])/A);f['failed_swing_displacement']=max(f['failed_swing_displacement'],(O[k]-Z[k])/A)
+ for j in range(max(1,i-15),i):
+  if not (Z[j-1]>O[j-1] and O[j]>=Z[j-1] and Z[j]<L[j-1] and O[j]-Z[j]>=A):continue
+  mid=(O[j]+Z[j])/2
+  if max(Z[j+1:i+1])<mid and any(H[k]>=mid for k in range(j+1,i+1)):
+   f['opposing_engulf_retest']=1;f['engulf_room']=min(f['engulf_room'],(mid-Z[i])/A);f['engulf_body']=max(f['engulf_body'],(O[j]-Z[j])/A)
+ for j in range(max(2,i-40),i-3):
+  if H[j]<=max(H[j-2:j]) or H[j]<max(H[j+1:j+3]):continue
+  lev=H[j];hits=[k for k in range(j+3,i+1) if H[k]>lev and Z[k]<lev]
+  if len(hits)>=2 and hits[-1]-hits[0]>=2 and max(Z[hits[0]:i+1])<lev:f['double_sweep']=1
+ return f
+
+def round10_feat(r,d,previous):
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;O=s*o;A=max(.001,np.mean((h-l)[max(0,i-10):i]) if i else h[0]-l[0]);f=basefeat(r,d)
+ f.update(pd_trap=0,pd_retest=0,pd_dist=np.inf,gap_fail=0,gap_retest=0,gap_size=0,htf_break=0,htf_retest=0,htf_dist=np.inf,compression_fail=0,compression_retest=0,compression_dist=np.inf)
+ p=previous
+ if p:
+  ph,pl,pc=p;lev=ph if s==1 else -pl;pc*=s;f['pd_dist']=max(0,lev-Z[i])/A
+  for k in range(max(0,i-45),i):
+   if H[k]>lev and Z[k]<lev and max(Z[k:i+1])<lev:
+    f['pd_trap']=1;f['pd_retest']=max(f['pd_retest'],int(any(H[m]>=lev and Z[m]<lev for m in range(k+1,i+1))))
+  f['gap_size']=(O[0]-pc)/A
+  if f['gap_size']>=1 and i>=5 and max(H[:i])>O[0]+A and Z[i]<O[0]:
+   br=[j for j in range(1,i) if Z[j]<O[0] and Z[j-1]>=O[0]]
+   if br and max(Z[br[-1]:i+1])<O[0]:f['gap_fail']=1;f['gap_retest']=int(any(H[j]>=O[0] and Z[j]<O[0] for j in range(br[-1]+1,i+1)))
+ b=[]
+ for j in range(14,i+1):
+  if int(t[j][-2:])%15==14 and int(t[j][:2])*60+int(t[j][-2:])-int(t[j-14][:2])*60-int(t[j-14][-2:])==14:b.append((O[j-14],max(H[j-14:j+1]),min(L[j-14:j+1]),Z[j],j))
+ if len(b)>=5:
+  bo,bh,bl,bc,bi=np.array(b).T;n=len(b)
+  for k in range(max(1,n-9),n-2):
+   if not (bl[k]<bl[k-1] and bl[k]<=bl[k+1]):continue
+   lev=bl[k];br=[j for j in range(k+2,n) if bc[j]<lev and bo[j]>=lev and bo[j]-bc[j]>=.8*np.mean(bh[max(0,j-4):j]-bl[max(0,j-4):j])]
+   if br and max(Z[int(bi[br[-1]]):i+1])<lev:
+    f['htf_break']=1;f['htf_dist']=min(f['htf_dist'],(lev-Z[i])/A);f['htf_retest']=max(f['htf_retest'],int(any(H[m]>=lev and Z[m]<lev for m in range(int(bi[br[-1]])+1,i+1))))
+ for j in range(max(10,i-30),i-2):
+  hi=max(H[j-10:j]);lo=min(L[j-10:j]);aa=max(.001,np.mean(H[j-10:j]-L[j-10:j]));width=(hi-lo)/aa
+  if width>4 or Z[j]<=hi:continue
+  br=[k for k in range(j+1,i) if Z[k]<hi]
+  if br and max(Z[br[-1]:i+1])<hi and Z[i]>lo:
+   f['compression_fail']=1;f['compression_dist']=min(f['compression_dist'],(hi-Z[i])/A);f['compression_retest']=max(f['compression_retest'],int(any(H[k]>=hi and Z[k]<hi for k in range(br[-1]+1,i+1))))
+ return f
+
+
+# Chronological replay: original selected SMC modifications plus open-only prefix boundary.
+def replay(data,rows,mode,position_cls,prefix=False):
+ o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
+ for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
+ def finish(i,px,reason):
+  nonlocal active,locked
+  tr=active.finish(t[i],px,reason);out.append(tr);locked|=tr['net']>=150;active=None
+ for i in range(len(t)):
+  j=i-9
+  if j>=8:
+   hi=h[j]>max(h[j-8:j].max(),h[j+1:j+9].max());lo=l[j]<min(l[j-8:j].min(),l[j+1:j+9].min())
+   if hi!=lo:piv.append((j,1 if hi else -1,h[j] if hi else l[j]))
+  if active:
+   if active.pending:finish(i,o[i],active.pending)
+   elif t[i]>='15:10':finish(i,o[i],'EOD')
+   elif active.s*(o[i]-active.stop)<=E:finish(i,o[i],active.sr)
+  for r in by.get(i,[]):
+   p=active
+   allowed=r['qualified']
+   if r['setup']=='SMC_NEW_FVG' and (not out or out[-1]['side']==r['side'] or i-ix[out[-1]['exit_time']]>30):allowed=False
+   if mode=='previous' and (r['pullback']>3 or r['setup'] in ('REVERSAL_PULLBACK_RELEASE',) or r['setup'].startswith('SWEEP_')):allowed=False
+   if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
+   if mode=='unlimited_reversal' and r['setup'].startswith('SWEEP_'):allowed=False
+   if not allowed:decision='FILTER_BLOCK'
+   elif locked:decision='DAILY_LOCK'
+   elif active is None:active=position_cls(r,i,mode);decision='ENTER'
+   elif r['setup'].startswith('SMC_NEW_'):decision='NEW_SETUP_ACTIVE_BLOCK'
+   elif active.r['side']==r['side']:decision='SAME_SIDE_ACTIVE'
+   else:
+    s=active.s;profit=s*(c[i-1]-active.entry);ret=profit/max(active.peak,1e-9);pp=[z for z in piv if active.k<=z[0]<active.peak_i and z[1]==-s];level=pp[-1][2] if pp else active.r['sl'];br=-s*(c[i-1]-level)/r['A'];ok=(active.peak>=100 and ret>=.7) if r['setup']=='CISD_RECLAIM' else br>=.5
+    if 'tight' in mode and r['setup']!='CISD_RECLAIM':ok=br>=1.0 and r['body_A']>=1.0 and r['bodypct']>=.65
+    if ok:
+     finish(i,o[i],'OSRE_'+r['setup']);decision='SWITCH' if not locked else 'EXIT_ONLY_DAILY_LOCK'
+     if not locked:active=position_cls(r,i,mode)
+    else:decision='MAJOR_STRUCTURE_BLOCK'
+   audit.append(dict(r,mode=mode,decision=decision,active_before=None if p is None else p.r['signal_time']))
+  if prefix and i==len(t)-1:
+   state=None if active is None else dict(row=active.r,stop=active.stop,stop_reason=active.sr,peak=active.peak,mae=active.mae)
+   return out,audit,state
+  if active:
+   adv=l[i] if active.s==1 else h[i]
+   if active.s*(adv-active.stop)<=E:finish(i,min(active.stop,o[i]) if active.s==1 else max(active.stop,o[i]),active.sr)
+   else:active.close_bar(o,h,l,c,i)
+ assert active is None
+ assert all(a['exit_time']<=b['entry_time'] for a,b in zip(out,out[1:]))
+ return out,audit
+
+
+PROFILE='SMC56'
+IMAGE_RULES=[('SMC20','SMC_NEW_DOUBLE',[('sweep_delay','>=',6),('shift_displacement','<=',1)]),('SMC19','SMC_NEW_FVG',[('shift_displacement','<=',1.2),('shift_gap','<=',.2)]),('SMC22','SMC_NEW_DOUBLE',[('shift_body','<=',.6),('shift_ratio','<=',.4)]),('SMC21','SMC_NEW_FVG',[('mother_bars','>=',1),('shift_displacement','<=',1.2)])]
+RULES=[(n,z['setup'],z['conditions']) for n,z in zip(['CB-A','CB-B','CB-C','CB-D','CB-E','DB1','DB2','DB3','DB4','FV1','FV2','FV3','FV4','CB1','CB2','CB3','CB4'],WINNER_SAFE+NEXT_SMC)]
+GENERIC={'daypos','failed_attempts10','failed_attempts20','overextension10','ref_range_A','break_A','efficiency10','range_rejects20','adverse_body5m3','pullback_age'}
+PRI={'SMC_NEW_DOUBLE':1,'SMC_NEW_RANGE':2,'SMC_NEW_FVG':3}
+
+def image_features(r,d):
+    """Reconstructed SMC19–22 features; numeric parity with 208 saved feature rows.
+    All windows end at the signal bar. No saved features or trade data are used.
+    """
+    o,h,l,c,t,ix=d;i=ix[r['signal_time']];ref=ix[r['reference']]
+    s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;Z=s*c;O=s*o
+    j=i-int(r['age']) if r['setup']=='SMC_NEW_DOUBLE' else ix[r['origin']]
+    def avg(q):return max(.001,float(np.mean(H[max(0,q-10):q]-L[max(0,q-10):q]))) if q else max(.001,H[0]-L[0])
+    if not 0<=j<=i:return {}
+    f=dict(shift_body=(Z[j]-O[j])/avg(j),shift_ratio=(Z[j]-O[j])/max(.001,H[j]-L[j]),
+           shift_displacement=max([0.]+[(Z[q]-O[q])/avg(q) for q in range(max(2,j-2),min(i,j+2)+1)]),
+           shift_gap=max([0.]+[(L[q]-H[q-2])/avg(q) for q in range(max(2,j-1),min(i,j+2)+1)]),
+           mother_bars=0,mother_width=0.,sweep_delay=np.nan)
+    for q in range(max(0,ref-8),ref):
+        if max(H[q+1:ref+1])<=H[q] and min(L[q+1:ref+1])>=L[q]:
+            f['mother_bars']=ref-q;f['mother_width']=(H[q]-L[q])/avg(i);break
+    piv=[q for q in range(3,j-3) if L[q]<min(L[q-3:q]) and L[q]<=min(L[q+1:q+4])]
+    for q in range(max(3,j-20),j):
+        pp=[v for v in piv if v+3<q]
+        if pp and L[q]<L[pp[-1]] and Z[q]>L[pp[-1]]:f['sweep_delay']=j-q
+    return f
+
+def core_candidates(day,g):
+    d,rows,_,_=le.eng.candidates(day,g)
+    accepted=[]
+    for r in le.prepare(d,rows):
+        f=le.next_features(r,d) if r['qualified'] else {}
+        veto=any((sc=='ALL' or sc==r['setup']) and le.matches(f,sp) for sc,sp in le.NEXT_SPECS)
+        accepted.append(dict(r,qualified=r['qualified'] and not veto))
+    return d,accepted
+
+def reject(r,why,remove=False):
+    r['research_rejection']=why
+    r['qualified']=False
+    return not remove
+
+def prepare_candidates(day,g,previous=None,profile=PROFILE):
+    # previous=(PDH,PDL,PDC); None if continuity unavailable.
+    p=previous[:2] if previous else None
+    d,rows=core_candidates(day,g)
+    if profile=='CORE': return d,rows
+    if profile!=PROFILE: raise ValueError('Unknown profile; use SMC56 or CORE.')
+    for r in rows:
+        if r['qualified']:r['lock_features']=le.feat(r,d)
+    for s in (1,-1):
+        rr=[r for r in rows if r['qualified'] and (r['side']=='CE')==(s==1)]
+        if rr:
+            f=dayfeatures(d,p,s,{d[-1][r['signal_time']] for r in rr})
+            for r in rr:r['external']=f[d[-1][r['signal_time']]]
+    htf(d,rows)
+    for r in rows:
+        if r['qualified'] and (any(matches(r,q) for q in C['entry_rules']) or any(hit(r,q) for q in C['htf_rules'])):reject(r,'SMC1-5')
+    features(d,rows,p)
+    for r in rows:
+        if r['qualified'] and any(match(r,q) for q in Q7):reject(r,'SMC7')
+    # Fresh IFVG detection, using the original fresh branch of replay_smc.worker.
+    for r in candidate_rows(day,d):
+        if r['body_A']<1.2:continue
+        r['qualified']=True;r['lock_features']=le.feat(r,d)
+        if (r['signal_time'],r['side']) in {(x['signal_time'],x['side']) for x in rows}:continue
+        i=d[-1][r['signal_time']];r['external']=dayfeatures(d,p,1 if r['side']=='CE' else -1,{i})[i];htf(d,[r])
+        if le.consolidation_veto(r,d) or le.matched_rules(r,d) or any(le.blocked(r,d,q) for q in le.RULES):continue
+        if any((sc=='ALL' or sc==r['setup']) and le.matches(r['lock_features'],sp) for sc,sp in le.SPECS):continue
+        f=le.next_features(r,d)
+        if any((sc=='ALL' or sc==r['setup']) and le.matches(f,sp) for sc,sp in le.NEXT_SPECS):continue
+        if any(matches(r,q) for q in C['entry_rules']) or any(hit(r,q) for q in C['htf_rules']):continue
+        r['ctx']=context(r,d,p)
+        if not any(match(r,q) for q in Q7) and r['ctx']['retest15']:rows.append(r)
+    for r in rows:
+        if r['qualified']:
+            f=structural(r,d,p)
+            if any((sc=='ALL' or sc==r['setup']) and le.matches(f,q) for sc,q in Q9):reject(r,'SMC9-11')
+    # Fresh SMC12-14 candidates, strict guards. The final research stream did not retain the intermediate 0:1:1 limits.
+    raw=detect(day,d); au=[]
+    if raw: _,au=guard(d,raw,p)
+    patterns={};image_patterns={}
+    for r in au:
+        f=new_setup_features(r,d); im=image_features(r,d)
+        patterns.setdefault((r['signal_time'],r['side']),{})[r['setup']]=f
+        image_patterns.setdefault((r['signal_time'],r['side']),{})[r['setup']]=im
+        if r['guard_reasons']:continue
+        if any(r['setup']==sc and finite_match(f,q) for _,sc,q in RULES):continue
+        if any(r['setup']==sc and finite_match(im,q) for _,sc,q in IMAGE_RULES):continue
+        rows.append(r)
+    rows.sort(key=lambda r:(r['entry_time'],PRI.get(r['setup'],0),r['side']))
+    # Extended rules use same-side matching pattern features calculated from raw OHLC.
+    result=[]
+    for r in rows:
+        if not r['qualified']:result.append(r);continue
+        f=dict(r.get('lock_features') or le.feat(r,d));f['daypos']=r['daypos'];f['pullback_age']=d[-1][r['signal_time']]-d[-1][r['reference']]
+        pat=patterns.get((r['signal_time'],r['side']),{})
+        if any((name,r['setup']) in map(tuple,EXTENDED) and r['setup']!=sc and ((all(k in GENERIC for k,_,_ in q) and finite_match(f,q)) or (sc in pat and finite_match(pat[sc],q))) for name,sc,q in RULES):continue
+        impat=image_patterns.get((r['signal_time'],r['side']),{})
+        if any((name,r['setup']) in map(tuple,EXTENDED) and r['setup']!=sc and sc in impat and finite_match(impat[sc],q) for name,sc,q in IMAGE_RULES):continue
+        # Selected later predicates, with original match semantics (inf may be meaningful).
+        blocked=False
+        for rnd,fn in ((2,basefeat),(4,round4_feat),(5,round5_feat),(6,round6_feat),(7,round7_feat),(8,round8_feat),(9,round9_feat),(10,lambda r,d:round10_feat(r,d,previous))):
+            f=fn(r,d)
+            if any((sc=='ALL' or r['setup']==sc) and all(f[k]>=v if op=='>=' else f[k]<=v for k,op,v in q) for name,sc,q in ROUND_RULES[rnd]):blocked=True;break
+        if not blocked:result.append(r)
+    return d,result
+
+def run_session(day,g,previous=None,profile=PROFILE,prefix=False):
+    d,rows=prepare_candidates(day,g,previous,profile)
+    cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
+    return replay(d,rows,le.CFG[2],cls,prefix)
+
+# ---- Public backtest CLI and shared market-data loader ----
+EXPECTED=pd.date_range('2000-01-01 09:15',periods=375,freq='min').strftime('%H:%M').tolist()
+OHLC=['open','high','low','close']
+RESULT_COLUMNS=['date','setup','side','signal_time','entry_time','entry','sl','exit_time','exit_price','reason','net','mfe','mae']
+
+def read_data(paths):
+    raw=pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True)
+    ts=pd.to_datetime(raw.datetime,format='ISO8601',errors='raise')
+    if ts.dt.tz is not None:ts=ts.dt.tz_convert('Asia/Kolkata').dt.tz_localize(None)
+    if not ts.eq(ts.dt.floor('min')).all():raise ValueError('Timestamp must be start-labelled whole minutes')
+    raw['datetime']=ts
+    raw['date']=ts.dt.strftime('%Y-%m-%d');raw['t']=ts.dt.strftime('%H:%M')
+    return raw[raw.t.between('09:15','15:29')].sort_values('datetime')
+
+def sessions(paths,year=None,month=None,date=None,use_packaged_coverage=False):
+    raw=read_data(paths); tasks=[];excluded=[];prev=None;bad=set()
+    if use_packaged_coverage:
+        c=pd.read_csv(ROOT/'doc/data_coverage.csv');bad=set(c.loc[~c.included,'date'])
+    for day,g in raw.groupby('date',sort=True):
+        valid=(g.t.tolist()==EXPECTED and np.isfinite(g[OHLC].to_numpy(float)).all() and (g[OHLC]>0).all().all() and (g.high>=g[['open','low','close']].max(axis=1)).all() and (g.low<=g[['open','high','close']].min(axis=1)).all())
+        if not valid:bad.add(day);excluded.append((day,len(g)));prev=None;continue
+        p=None
+        if prev and (pd.Timestamp(day)-pd.Timestamp(prev[0])).days<=4 and not any(prev[0]<x<day for x in bad):p=prev[1:]
+        prev=(day,float(g.high.max()),float(g.low.min()),float(g.close.iloc[-1]))
+        if (date and day!=date) or (year and int(day[:4])!=year) or (month and int(day[5:7])!=month):continue
+        tasks.append((day,g[['datetime',*OHLC]],p))
+    return tasks,excluded
+
+def execute_task(task):
+    day,g,p,profile=task
+    tr,audit=run_session(day,g,p,profile)
+    for r in tr+audit:
+        for key in ('lock_features','external','htf','continuation','ctx'):r.pop(key,None)
+    return day,tr,audit
+
+def summary(d,dates):
+    def group(n):
+        periods=sorted({day[:n] for day in dates});q=d.assign(period=d.date.str[:n]).groupby('period').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum').reindex(periods,fill_value=0)
+        return q
+    return group(4),group(7),group(10)
+
+def print_report(d,dates,entries=False):
+    y,m,day=summary(d,dates)
+    if len(dates)<=31:print('\nDAILY\n'+day.to_string(float_format=lambda x:f'{x:.2f}'))
+    print('\nMONTHLY\n'+m.to_string(float_format=lambda x:f'{x:.2f}'))
+    print('\nYEARLY\n'+y.to_string(float_format=lambda x:f'{x:.2f}'))
+    if not d.empty:
+        print('\nSETUP\n'+d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum').to_string(float_format=lambda x:f'{x:.2f}'))
+        if entries:print('\nTRADES\n'+d[RESULT_COLUMNS].to_string(index=False))
+    print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={d.net.sum():.2f} INDEX POINTS',flush=True)
+    print('Terminal only: no report files or cached results written.',flush=True)
+
+def main():
+    import argparse,multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+    from datetime import datetime
+    parser=argparse.ArgumentParser(description='NIFTY fresh index replay. SMC56 research reconstruction; terminal only.')
+    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=['CORE',PROFILE],default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-entries',action='store_true');a=parser.parse_args()
+    if a.workers<1:parser.error('workers must be positive')
+    month=None
+    if a.month:
+        if a.month.isdigit() and 1<=int(a.month)<=12:month=int(a.month)
+        else:
+            for fmt in ('%Y-%m','%b%Y','%B%Y'):
+                try:dt=datetime.strptime(a.month,fmt);break
+                except ValueError:pass
+            else:parser.error('Invalid --month')
+            if a.year and a.year!=dt.year:parser.error('Month/year conflict')
+            a.year=dt.year;month=dt.month
+        if not a.year:parser.error('Numeric --month requires --year')
+    if a.date:
+        try:day=datetime.strptime(a.date,'%Y-%m-%d')
+        except ValueError:parser.error('Date must be YYYY-MM-DD')
+        if (a.year and a.year!=day.year) or (month and month!=day.month):parser.error('Conflicting date filter')
+        a.year=day.year;month=day.month
+    paths=a.data or sorted((ROOT/'data').glob('NIFTY_*_1min.csv'))
+    tasks,excluded=sessions(paths,a.year,month,a.date,not a.data)
+    if not tasks:parser.error('No complete regular sessions selected')
+    dates=[x[0] for x in tasks]
+    print('PROFILE',a.profile,'| FRESH OHLC REPLAY | sessions',len(tasks),flush=True)
+    if excluded:print('Skipped invalid/incomplete sessions in supplied CSV(s):',excluded,flush=True)
+    tr=[]
+    def collect(results):
+        for i,(day,rows,au) in enumerate(results,1):
+            tr.extend(rows)
+            if i%25==0 or i==len(tasks):print(f'Processed {i}/{len(tasks)} sessions',flush=True)
+    items=[(*t,a.profile) for t in tasks]
+    if a.workers==1:collect(map(execute_task,items))
+    else:
+        with ProcessPoolExecutor(max_workers=a.workers,mp_context=mp.get_context('spawn')) as pool:collect(pool.map(execute_task,items,chunksize=2))
+    d=pd.DataFrame(tr) if tr else pd.DataFrame(columns=RESULT_COLUMNS)
+    print_report(d,dates,a.print_entries or bool(a.date))
+if __name__=='__main__':main()

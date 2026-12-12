@@ -1,0 +1,46 @@
+{
+  "entries": 735,
+  "wins": 235,
+  "losses": 500,
+  "removed": 14,
+  "same": 735,
+  "winner_changed": 0,
+  "new": 0,
+  "net": 9355.788331,
+  "delta": 214.14799999999923,
+  "d23": 86.49800000000005,
+  "d26": 127.64999999999964,
+  "dec_exact": true,
+  "spec": [
+    [
+      "ALL",
+      [
+        [
+          "unbroken_origins5",
+          ">=",
+          1
+        ],
+        [
+          "failed_sweep5",
+          ">=",
+          1
+        ]
+      ]
+    ],
+    [
+      "ALL",
+      [
+        [
+          "failed_sweep30",
+          ">=",
+          1
+        ],
+        [
+          "range_position30",
+          ">=",
+          0.95
+        ]
+      ]
+    ]
+  ]
+}

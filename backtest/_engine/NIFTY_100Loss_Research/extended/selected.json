@@ -1,0 +1,76 @@
+{
+  "entries": 749,
+  "wins": 231,
+  "losses": 518,
+  "loss_reduction": 39,
+  "net": 9058.340331,
+  "delta": 657.7515909999984,
+  "d23": 179.00159099999996,
+  "d26": 478.75,
+  "winner_changed": 0,
+  "new": 0,
+  "same": 749,
+  "dec_exact": true,
+  "spec": [
+    [
+      "REVERSAL_PULLBACK_RELEASE",
+      [
+        [
+          "room5m3",
+          ">=",
+          0
+        ],
+        [
+          "adverse_highs15m4",
+          ">=",
+          0.67
+        ]
+      ]
+    ],
+    [
+      "REVERSAL_PULLBACK_RELEASE",
+      [
+        [
+          "prior_progress30",
+          "<=",
+          1
+        ],
+        [
+          "overextension30",
+          ">=",
+          5
+        ]
+      ]
+    ],
+    [
+      "ALL",
+      [
+        [
+          "room5m3",
+          ">=",
+          1
+        ],
+        [
+          "failed_attempts10",
+          ">=",
+          4
+        ]
+      ]
+    ],
+    [
+      "ALL",
+      [
+        [
+          "adverse_body5m6",
+          ">=",
+          0.6
+        ],
+        [
+          "location30",
+          ">=",
+          0.8
+        ]
+      ]
+    ]
+  ]
+}
