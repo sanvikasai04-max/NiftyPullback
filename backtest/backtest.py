@@ -178,16 +178,51 @@ def early_ifvg_candidates(day,d):
         if fresh:accepted.append(r)
     return sorted(accepted,key=lambda r:(r['signal_time'],r['side']))
 
-def build_failed_episode(data,pivots,position,failure_index,last_completed_index):
-    """Reconstruction: use latest confirmed width-8 external pair, freeze 0.1A buffer."""
-    known=[p for p in pivots if p[0]+8<=last_completed_index]
-    highs=[p for p in known if p[1]==1]; lows=[p for p in known if p[1]==-1]
-    if not highs or not lows:return None
-    hi=float(highs[-1][2]); lo=float(lows[-1][2])
-    if hi<=lo:return None
-    return dict(side=position.r['side'],parent_high=hi,parent_low=lo,buffer=.1*position.r['A'],
-                failure_index=failure_index,last_processed_index=last_completed_index,
-                direction=0,count=0,impulse=None,ref=None)
+def build_failed_episode(data, pivots, position, failure_index, last_completed_index):
+    """Freeze the confirmed outer parent range after a failed reversal.
+
+    Use only width-8 pivots confirmed by ``last_completed_index``. Prefer the
+    outermost high/low formed in the 90 bars leading up to the failure. If
+    that recent window does not contain both sides, fall back to the latest
+    confirmed high/low pair from the full available history.
+    """
+    known = [
+        p for p in pivots
+        if p[0] + 8 <= last_completed_index
+    ]
+    recent = [
+        p for p in known
+        if p[0] >= failure_index - 90
+    ]
+    highs = [p for p in recent if p[1] == 1]
+    lows = [p for p in recent if p[1] == -1]
+
+    if highs and lows:
+        parent_high = max(float(p[2]) for p in highs)
+        parent_low = min(float(p[2]) for p in lows)
+    else:
+        highs = [p for p in known if p[1] == 1]
+        lows = [p for p in known if p[1] == -1]
+        if not highs or not lows:
+            return None
+        parent_high = float(highs[-1][2])
+        parent_low = float(lows[-1][2])
+
+    if parent_high <= parent_low:
+        return None
+
+    return dict(
+        side=position.r['side'],
+        parent_high=parent_high,
+        parent_low=parent_low,
+        buffer=0.1 * position.r['A'],
+        failure_index=failure_index,
+        last_processed_index=last_completed_index,
+        direction=0,
+        count=0,
+        impulse=None,
+        ref=None,
+    )
 
 def update_structural_episode(data,i,ep):
     if i<=ep['last_processed_index']:return ep,False
