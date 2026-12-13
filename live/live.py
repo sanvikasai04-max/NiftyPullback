@@ -23,7 +23,7 @@ def clean(r):
     keep=('date','signal_time','entry_time','side','setup','reference','entry','sl','reason','net','exit_time','exit_price','decision')
     return {k:r[k] for k in keep if k in r}
 
-def decision(completed, opening, previous, profile=engine.PROFILE):
+def decision(completed, opening, previous, profile=engine.PROFILE,options=engine.DEFAULT_OPTIONS):
     """Use completed 09:15-to-previous-minute OHLC and observed current-minute open.
     Replay hypothetical index state; this is not actual broker state reconciliation.
     """
@@ -38,7 +38,7 @@ def decision(completed, opening, previous, profile=engine.PROFILE):
     if g.datetime.iloc[-1]+pd.Timedelta(minutes=1)!=ts:raise ValueError('Opening print must immediately follow last completed bar')
     snapshot={'datetime':ts,'open':price,'high':price,'low':price,'close':price}
     prefix=pd.concat([g[['datetime',*engine.OHLC]],pd.DataFrame([snapshot])],ignore_index=True)
-    trades,audit,pos=engine.run_session(ts.strftime('%Y-%m-%d'),prefix,previous,profile,prefix=True)
+    trades,audit,pos=engine.run_session(ts.strftime('%Y-%m-%d'),prefix,previous,profile,prefix=True,options=options)
     now=ts.strftime('%H:%M');actions=[]
     # Exit before entry at the same observed minute, consistent with research replay.
     for r in trades:
@@ -49,14 +49,14 @@ def decision(completed, opening, previous, profile=engine.PROFILE):
     if pos:pos={**pos,'row':clean(pos['row'])}
     return dict(profile=profile,mode='SHADOW_ONLY',as_of=str(ts),actions=actions,position=pos)
 
-def offline(at,profile):
+def offline(at,profile,options=engine.DEFAULT_OPTIONS):
     ts=pd.Timestamp(at)
     if ts.tzinfo is not None:ts=ts.tz_convert('Asia/Kolkata').tz_localize(None)
     tasks,_=engine.sessions(sorted((ROOT/'data').glob('NIFTY_*_1min.csv')),date=ts.strftime('%Y-%m-%d'),use_packaged_coverage=True)
     if len(tasks)!=1:raise ValueError('No complete bundled historical session for replay')
     day,g,p=tasks[0];current=g[g.datetime.eq(ts)]
     if len(current)!=1:raise ValueError('Replay timestamp not found')
-    closed=g[g.datetime.lt(ts)];return decision(closed,{'datetime':ts,'open':float(current.open.iloc[0])},p,profile)
+    closed=g[g.datetime.lt(ts)];return decision(closed,{'datetime':ts,'open':float(current.open.iloc[0])},p,profile,options)
 
 def read_feed(a):
     now=datetime.now(IST);minute=now.replace(second=0,microsecond=0)
@@ -81,7 +81,7 @@ def read_feed(a):
         if len(g)==375 and (pd.Timestamp(today)-pd.Timestamp(last)).days<=4:
             previous=(float(g.high.max()),float(g.low.min()),float(g.close.iloc[-1]))
     if previous is None and not a.allow_no_previous:raise ValueError('Previous complete session missing. Supply --previous or explicitly acknowledge --allow-no-previous.')
-    return decision(closed,opening,previous,a.profile)
+    return decision(closed,opening,previous,a.profile,engine.CORE_OPTIONS if a.profile == "CORE" else engine.DEFAULT_OPTIONS)
 
 def telegram(text):
     token=os.environ.get('TELEGRAM_BOT_TOKEN');chat=os.environ.get('TELEGRAM_CHAT_ID')
@@ -94,7 +94,7 @@ def telegram(text):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--profile',choices=engine.PROFILES,default=engine.PROFILE)
+    p.add_argument('--profile',choices=['CORE',engine.PROFILE],default=engine.PROFILE)
     p.add_argument('--replay-at',help='Offline historical minute, e.g. 2026-12-11T09:27:00')
     p.add_argument('--completed',type=Path,help='Broker completed-candle CSV, today from 09:15')
     p.add_argument('--open-json',type=Path,help='Observed current minute opening-print JSON')
@@ -106,7 +106,7 @@ def main():
     if a.poll<=0 or not 1<=a.deadline<=59:p.error('Invalid timing settings')
     if a.replay_at:
         if a.watch or a.telegram:p.error('Offline replay cannot send live alerts')
-        print(json.dumps(offline(a.replay_at,a.profile),indent=2,default=encode,allow_nan=False));return
+        print(json.dumps(offline(a.replay_at,a.profile,engine.CORE_OPTIONS if a.profile == "CORE" else engine.DEFAULT_OPTIONS),indent=2,default=encode,allow_nan=False));return
     if not a.completed or not a.open_json:p.error('Use --replay-at or supply --completed and --open-json')
     if a.telegram and not a.watch:p.error('Telegram requires --watch (continuous de-duplication)')
     print('SHADOW ONLY; no broker orders. Historical research profile.',file=sys.stderr,flush=True)

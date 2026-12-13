@@ -36,7 +36,7 @@ def structural_and_cisd(bars,audit,seq):
     return out
 
 
-def ict_retests(bars,seq):
+def ict_retests(bars,seq,enable_mss_delay=False):
     """Sweep of a known pivot, displacement closing beyond pre-sweep swing (MSS)
     or opposing body origin (CISD), then retest an uninvalidated OB or FVG.
     The early CISD reclaim path is separate confirmation strength, not a retest.
@@ -81,7 +81,8 @@ def ict_retests(bars,seq):
                     if l<=hi+E and h>=lo-E and c>o+E and c>(lo+hi)/2 and c>po+E:
                         stop=min(l,lo);risk=c-stop
                         if 0<risk<=25+E:
-                            out.append(dict(time=b.t,side='BUY' if s==1 else 'SELL',reference=prev.t,entry=b.c,sl=s*stop,setup='SWEEP_'+v['kind']+'_'+kind,prior_break=bars[v['shift']].t))
+                            if not (enable_mss_delay and v['kind']=='MSS' and v['shift']-v['start']>8):
+                                out.append(dict(time=b.t,side='BUY' if s==1 else 'SELL',reference=prev.t,entry=b.c,sl=s*stop,setup='SWEEP_'+v['kind']+'_'+kind,prior_break=bars[v['shift']].t))
                             v=None;break
             state[s]=v
     return out

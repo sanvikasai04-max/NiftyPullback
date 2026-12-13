@@ -15,9 +15,9 @@ from V14_Stage2_Loss_Research import loss_guard as fg
 from V14_July_Structure_Research import structure_guard as jg
 R=json.loads((W/'V14_Fixed_Workflow_Stage2/selected_rules.json').read_text());JR=json.loads((W/'V14_July_Structure_Research/rules.json').read_text()); E=1e-7
 MODES=('previous','unlimited','unlimited_reversal','unlimited_ict','unlimited_ict_tight','unlimited_ict_mss','unlimited_ict_mss_tight')
-def candidates(day,g):
+def candidates(day,g,enable_mss_delay=False):
  g=se.session(g);o,h,l,c=g[['open','high','low','close']].to_numpy(float).T;t=g.t.tolist();ix=dict(zip(t,range(len(t))));groups.clear();groups[day]=(o,h,l,c,t,ix);bars={day:((o,h,l,c),ix)}
- b=[seq.Bar(r.t,r.open,r.high,r.low,r.close) for r in g.itertuples()];d=se.checkpoint.frame(g,day);core=[] if d.empty else d[d.model_progressive_anchor_close][['time','side','entry','sl','reference']].to_dict('records');extra=structural_and_cisd(b,d.to_dict('records'),seq);ict=ict_retests(b,seq);rows=[];prev=None;n=0
+ b=[seq.Bar(r.t,r.open,r.high,r.low,r.close) for r in g.itertuples()];d=se.checkpoint.frame(g,day);core=[] if d.empty else d[d.model_progressive_anchor_close][['time','side','entry','sl','reference']].to_dict('records');extra=structural_and_cisd(b,d.to_dict('records'),seq);ict=ict_retests(b,seq,enable_mss_delay=enable_mss_delay);rows=[];prev=None;n=0
  # General release of reversal pullback restrictions only when causal structural evidence is present.
  from run import calc
  seen={(r['time'],r['side']) for r in core+extra}

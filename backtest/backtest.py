@@ -11,8 +11,204 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(Path(__file__).resolve().parent/'_engine'))
 import latest_engine as le
-from strategy_filters import ConsolidationGate, MajorRangeGate, StructuralPullbackGate
 E=1e-6
+
+# Post-SMC56 experimental rules. Enabled by default for SMC56.
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class StrategyOptions:
+    enable_early_ifvg: bool = False
+    enable_mss_delay: bool = False
+    enable_episode_lock: bool = False
+    enable_hybrid_sl: bool = False
+
+DEFAULT_OPTIONS = StrategyOptions(True, True, True, True)
+CORE_OPTIONS = StrategyOptions()
+EARLY_IFVG_SETUP = 'SMC_NEW_EARLY_IFVG'
+
+def qualifying_directional_fvg_edge(data, i, side):
+    o,h,l,c,t,ix=data
+    sign=1 if side=='CE' else -1
+    H=h if sign==1 else -l; L=l if sign==1 else -h; C=sign*c
+    for j in range(i,max(2,i-9)-1,-1):
+        edge=H[j-2]
+        if L[j]>edge+E and not np.any(C[j+1:i+1]<edge-E):
+            return float(sign*edge)
+    return None
+
+def hybrid_row(r, data, enabled=True):
+    """Extend only to a qualifying nearby structural boundary (max +5)."""
+    if not enabled:
+        return r
+    o, h, l, c, t, ix = data
+    if r['side'] not in ('CE', 'PE'):
+        return r
+    s = 1 if r['side'] == 'CE' else -1
+    old_sl = float(r['sl'])
+    risk = s * (r['entry'] - old_sl)
+    if risk < 20 - E:
+        return r
+    i = ix.get(r['signal_time'])
+    j = ix.get(r['reference'])
+    if i is None or j is None or j > i:
+        return r
+    H = h if s == 1 else -l
+    L = l if s == 1 else -h
+    C = s * c
+    z = s * old_sl
+    ref = L[j]
+    # All valid directional FVGs in the last ten completed candles.
+    zones = [
+        H[q - 2]
+        for q in range(max(2, i - 9), i + 1)
+        if L[q] > H[q - 2] + E
+        and min(C[q:i + 1]) >= H[q - 2] - E
+    ]
+    if not zones or ref >= z - E:
+        return r
+    # A distant zone qualifies FVG presence but cannot widen the stop.
+    relevant = [x for x in zones if z - 4.95 <= x < z]
+    target = min([ref] + relevant) - 0.05
+    extra = z - target
+    if not 0 < extra <= 5 + E:
+        return r
+    return dict(r, sl=s * target, original_sl=old_sl,
+                original_risk=risk, extra_sl=extra,
+                hybrid_risk=risk + extra, hybrid_sl_applied=True)
+
+
+def _original_early_ifvg_candidates(day,d):
+    """Reconstructed causal detector; exact archived experimental parity unverified."""
+    o,h,l,c,t,ix=d; N=len(t); out=[]
+    A=np.array([max(E,np.mean((h-l)[max(0,i-10):i])) if i else max(E,h[0]-l[0]) for i in range(N)])
+    first=next((i for i in range(1,N-1) if c[i]>h[0]+E or c[i]<l[0]-E),None)
+    if first is None:return out
+    s=-1 if c[first]>h[0] else 1
+    H=h if s==1 else -l; L=l if s==1 else -h; C=s*c; O=s*o
+    opening=L[0]
+    failure=next((i for i in range(first+1,N-1) if C[i]>opening+E),None)
+    if failure is None or t[failure]>'09:45':return out
+    # Opposing FVG must belong to the opening displacement. Freeze its bounds.
+    zones=[(H[j],L[j-2],j) for j in range(max(2,first),failure+1)
+           if H[j]<L[j-2]-E and O[j-1]>C[j-1] and H[j]<=opening+A[j] and L[j-2]>=opening-A[j]]
+    for lo,hi,j in zones:
+        inv=next((k for k in range(max(j+1,failure),min(N-1,failure+6))
+                  if C[k]>hi+.1*A[k] and C[k]-O[k]>=.8*A[k]),None)
+        if inv is None:continue
+        touched=False; swept=False; ref=None
+        for i in range(inv+1,N-1):
+            if t[i]>'11:45':break
+            if C[i]<lo-.1*A[i]-E:break
+            if L[i]<=hi+E and H[i]>=lo-E:touched=True
+            # Prior major adverse pivot, confirmed before sweep candle.
+            piv=[p for p in range(5,i-5) if L[p]<min(L[p-5:p]) and L[p]<=min(L[p+1:p+6])]
+            if touched and piv and L[i]<L[piv[-1]]-E and C[i]>L[piv[-1]]+E:swept=True
+            if touched and C[i]<O[i]-E and C[i-1]>O[i-1]+E and L[i]<L[i-1]-E:ref=i
+            if not (touched and swept and ref is not None and i>ref and C[i]>O[i]+E and C[i]>H[ref]+E):continue
+            risk_signal=C[i]-L[i]; risk=s*o[i+1]-L[i]; body=C[i]-O[i]
+            room=max(H[inv:i])-C[i]
+            if risk_signal<=E or room<4*risk_signal or hi-lo<.75*A[i] or not 0<risk<=25 or risk/A[i]>2.5:continue
+            side='CE' if s==1 else 'PE'
+            out.append(dict(date=day,signal_time=t[i],entry_time=t[i+1],side=side,pullback=1,entry=o[i+1],sl=s*L[i],reference=t[ref],setup=EARLY_IFVG_SETUP,rules='',F_matches='',J_matches='',qualified=True,A=A[i],body_A=body/A[i],bodypct=body/max(E,H[i]-L[i]),daypos=(C[i]-min(L[:i+1]))/max(A[i],max(H[:i+1])-min(L[:i+1])),clpos20=(C[i]-min(L[max(0,i-20):i+1]))/max(A[i],max(H[max(0,i-20):i+1])-min(L[max(0,i-20):i+1])),risk_A=risk/A[i],compressed_entry=False,consolidation_veto=False,range_rejection_matches='',ifvg_age=i-inv))
+            ref=None
+    return list({(r['signal_time'],r['side']):r for r in out}.values())
+
+def _multi_candle_early_ifvg_candidates(day,d):
+    """Reconstructed causal detector; exact archived experimental parity unverified."""
+    o,h,l,c,t,ix=d; N=len(t); out=[]
+    A=np.array([max(E,np.mean((h-l)[max(0,i-10):i])) if i else max(E,h[0]-l[0]) for i in range(N)])
+    first=next((i for i in range(1,N-1) if c[i]>h[0]+E or c[i]<l[0]-E),None)
+    if first is None:return out
+    s=-1 if c[first]>h[0] else 1
+    H=h if s==1 else -l; L=l if s==1 else -h; C=s*c; O=s*o
+    opening=L[0]
+    failure=next((i for i in range(first+1,N-1) if C[i]>opening+E),None)
+    if failure is None or t[failure]>'09:45':return out
+    # Opposing FVG must belong to the opening displacement. Freeze its bounds.
+    zones=[(H[j],L[j-2],j) for j in range(max(2,first),failure+1)
+           if H[j]<L[j-2]-E and O[j-1]>C[j-1] and H[j]<=opening+A[j] and L[j-2]>=opening-A[j]]
+    for lo,hi,j in zones:
+        inv=next((k for k in range(max(j+1,failure),min(N-1,failure+6))
+                  if C[k]>hi+.1*A[k] and C[k]-O[k]>=.8*A[k]),None)
+        if inv is None:continue
+        touched=False; swept=False; ref=None; sweep_i=None; retest_ref=None
+        for i in range(inv+1,N-1):
+            if t[i]>'11:45':break
+            if C[i]<lo-.1*A[i]-E:break
+            if L[i]<=hi+E and H[i]>=lo-E:touched=True
+            # Prior major adverse pivot, confirmed before sweep candle.
+            piv=[p for p in range(5,i-5) if L[p]<min(L[p-5:p]) and L[p]<=min(L[p+1:p+6])]
+            if touched and piv and L[i]<L[piv[-1]]-E and C[i]>L[piv[-1]]+E:
+                swept=True; sweep_i=i
+            if touched and C[i]<O[i]-E and C[i-1]>O[i-1]+E and L[i]<L[i-1]-E:ref=i
+            # After a major sweep, a separate mitigation candle can establish
+            # the end of a multi-candle opposing pullback.
+            if sweep_i is not None and i>=sweep_i and C[i]<O[i]-E and L[i]<=hi+E and H[i]>=lo-E:
+                retest_ref=i
+            refs=[q for q in (ref,retest_ref) if q is not None and q<i and C[i]>H[q]+E]
+            if not (touched and swept and refs and C[i]>O[i]+E):continue
+            selected_ref=ref if ref in refs else retest_ref
+            risk_signal=C[i]-L[i]; risk=s*o[i+1]-L[i]; body=C[i]-O[i]
+            room=max(H[inv:i])-C[i]
+            if risk_signal<=E or room<4*risk_signal or hi-lo<.75*A[i] or not 0<risk<=25 or risk/A[i]>2.5:continue
+            side='CE' if s==1 else 'PE'
+            out.append(dict(date=day,signal_time=t[i],entry_time=t[i+1],side=side,pullback=1,entry=o[i+1],sl=s*L[i],reference=t[selected_ref],setup=EARLY_IFVG_SETUP,rules='',F_matches='',J_matches='',qualified=True,A=A[i],body_A=body/A[i],bodypct=body/max(E,H[i]-L[i]),daypos=(C[i]-min(L[:i+1]))/max(A[i],max(H[:i+1])-min(L[:i+1])),clpos20=(C[i]-min(L[max(0,i-20):i+1]))/max(A[i],max(H[max(0,i-20):i+1])-min(L[max(0,i-20):i+1])),risk_A=risk/A[i],compressed_entry=False,consolidation_veto=False,range_rejection_matches='',ifvg_age=i-inv))
+            ref=None; retest_ref=None
+    return list({(r['signal_time'],r['side']):r for r in out}.values())
+
+def early_ifvg_candidates(day,d):
+    """Preserve original candidates, supplement with multi-candle mitigation."""
+    rows = _multi_candle_early_ifvg_candidates(day,d)
+    by = {(r['signal_time'],r['side']):r for r in rows}
+    for r in _original_early_ifvg_candidates(day,d):
+        by[r['signal_time'],r['side']] = r
+    o,h,l,c,t,ix=d
+    accepted=[]
+    for r in by.values():
+        i=ix[r['signal_time']]; s=1 if r['side']=='CE' else -1
+        L=l if s==1 else -h; C=s*c
+        # A major liquidity sweep must belong to the confirmation sequence,
+        # not a stale event earlier in the morning. Confirmed 5/5 pivots only.
+        fresh=False
+        for k in range(i,max(5,i-2)-1,-1):
+            piv=[p for p in range(5,k-5) if L[p]<min(L[p-5:p]) and L[p]<=min(L[p+1:p+6])]
+            if piv and L[k]<L[piv[-1]]-E and C[k]>L[piv[-1]]+E:
+                fresh=True;r['early_sweep_age']=i-k;break
+        if fresh:accepted.append(r)
+    return sorted(accepted,key=lambda r:(r['signal_time'],r['side']))
+
+def build_failed_episode(data,pivots,position,failure_index,last_completed_index):
+    """Reconstruction: use latest confirmed width-8 external pair, freeze 0.1A buffer."""
+    known=[p for p in pivots if p[0]+8<=last_completed_index]
+    highs=[p for p in known if p[1]==1]; lows=[p for p in known if p[1]==-1]
+    if not highs or not lows:return None
+    hi=float(highs[-1][2]); lo=float(lows[-1][2])
+    if hi<=lo:return None
+    return dict(side=position.r['side'],parent_high=hi,parent_low=lo,buffer=.1*position.r['A'],
+                failure_index=failure_index,last_processed_index=last_completed_index,
+                direction=0,count=0,impulse=None,ref=None)
+
+def update_structural_episode(data,i,ep):
+    if i<=ep['last_processed_index']:return ep,False
+    ep['last_processed_index']=i
+    o,h,l,c,t,ix=data
+    sign=1 if c[i]>ep['parent_high']+ep['buffer'] else -1 if c[i]<ep['parent_low']-ep['buffer'] else 0
+    if not sign:
+        ep.update(direction=0,count=0,impulse=None,ref=None);return ep,False
+    if sign!=ep['direction']:
+        ep.update(direction=sign,count=1,impulse=None,ref=None);return ep,False
+    ep['count']+=1
+    H=h if sign==1 else -l; L=l if sign==1 else -h; C=sign*c; O=sign*o
+    if ep['count']==2:ep['impulse']=max(H[i-1:i+1]);return ep,False
+    if ep['ref'] is None:
+        if C[i]<O[i]-E and C[i-1]>O[i-1]+E and L[i]<L[i-1]-E:
+            ep['ref']=float(H[i])
+        else:ep['impulse']=max(ep['impulse'],H[i])
+    elif C[i]>O[i]+E and C[i]>max(ep['ref'],ep['impulse'])+E:
+        return None,True
+    return ep,False
+
 
 C = {'entry_rules': [['REVERSAL', 'opposing_sweep_confirmed', [['oppsweepage5', '<=', 20], ['oppbos5', '>=', 1], ['oppreclaim5', '<=', 0], ['oppdist5', '>=', 1]]], ['SWEEP', 'external_rejection', [['ext_sweep15', '>=', 1], ['pos15', '>=', 0.8], ['room15', '>=', 0]]], ['SWEEP', 'failed_zone', [['failed_zone30', '>=', 1], ['support', '<=', 0]]]], 'exit': ['SWEEP', 'range15', 15, 10, 1.0, 'exit'], 'htf_rules': [['REVERSAL', 'opposing_zone', [['FVG30_room', '<=', 0.5], ['FVG30_room', '>=', -2], ['FVG30_support', '<=', 0]]], ['CORE', 'opposing_zone', [['OB5_room', '<=', 1], ['OB5_room', '>=', -2], ['adverse_body5', '>=', 0.65]]]], 'entries': 1615, 'wins': 422, 'losses': 1193, 'net': 9552.799384999998, 'delta': 454.1499999999978, 'winner_changed': 0, 'winner_harmed': 0, 'new': 0, 'new_losses': 0, 'worse': 0, 'dec_exact': True, 'same': 1614, 'target_delta': 334.8000000000004, 'target_loss_reduced': 20}
 
@@ -432,10 +628,15 @@ def guard(d,rs,p):
   reasons += ['L'+str(k+5) for k,(sc,sp) in enumerate(le.SPECS) if (sc=='ALL' or sc==mapped['setup']) and le.matches(r['lock_features'],sp)]
   f=le.next_features(r,d)
   if any((sc=='ALL' or sc==mapped['setup']) and le.matches(f,sp) for sc,sp in le.NEXT_SPECS):reasons+=['L9/L10']
+  if r['setup']==EARLY_IFVG_SETUP: reasons=[x for x in reasons if x not in {'F2','F6','R3','R12','F5'}]
   if set(reasons)-({'R16','L5','L6'} if r['setup']=='SMC_NEW_FVG' else {'R9','R10'} if r['setup']=='SMC_NEW_DOUBLE' else set()):
    r['guard_reasons']=';'.join(reasons);aud.append(r);continue
   r['external']=dayfeatures(d,p,s,{i})[i];mapped['external']=r['external'];htf(d,[mapped]);r['htf']=mapped['htf']
   reasons += ['SMC'+str(k+1) for k,q in enumerate(C['entry_rules']) if matches(mapped,q)]
+  # An independent early iFVG confirmation with a newer major sweep may
+  # supersede the stale opposing sweep used by reversal-only SMC1.
+  if r['setup']==EARLY_IFVG_SETUP and r.get('early_sweep_age',99)<r['external'].get('oppsweepage5',-1):
+   reasons=[why for why in reasons if why!='SMC1']
   reasons += ['SMC'+str(k+4) for k,q in enumerate(C['htf_rules']) if hit(mapped,q)]
   features(d,[mapped],p);r['continuation']=mapped['continuation']
   if any(match(mapped,q) for q in Q7):reasons+=['SMC7']
@@ -624,12 +825,16 @@ def round10_feat(r,d,previous):
 
 
 # Chronological replay: original selected SMC modifications plus open-only prefix boundary.
-def replay(data,rows,mode,position_cls,prefix=False,gate=None):
+def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
+ early_ifvg_used=False;failed_episode=None;range_locked=False
  for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
  def finish(i,px,reason):
-  nonlocal active,locked
-  tr=active.finish(t[i],px,reason);out.append(tr);locked|=tr['net']>=150;active=None
+  nonlocal active,locked,failed_episode
+  tr=active.finish(t[i],px,reason);out.append(tr)
+  if options.enable_episode_lock and reason=='SL' and tr['net']<0 and active.r['setup']=='REVERSAL_PULLBACK_RELEASE' and failed_episode is None:
+   failed_episode=build_failed_episode(data,piv,active,i,i-1)
+  locked|=tr['net']>=150;active=None
  for i in range(len(t)):
   j=i-9
   if j>=8:
@@ -639,6 +844,9 @@ def replay(data,rows,mode,position_cls,prefix=False,gate=None):
    if active.pending:finish(i,o[i],active.pending)
    elif t[i]>='15:10':finish(i,o[i],'EOD')
    elif active.s*(o[i]-active.stop)<=E:finish(i,o[i],active.sr)
+  if options.enable_episode_lock and failed_episode is not None and i>0:
+   failed_episode,released=update_structural_episode(data,i-1,failed_episode)
+   if released:range_locked=False
   for r in by.get(i,[]):
    p=active
    allowed=r['qualified']
@@ -646,11 +854,17 @@ def replay(data,rows,mode,position_cls,prefix=False,gate=None):
    if mode=='previous' and (r['pullback']>3 or r['setup'] in ('REVERSAL_PULLBACK_RELEASE',) or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited_reversal' and r['setup'].startswith('SWEEP_'):allowed=False
-   if allowed and not locked and active is None and gate is not None:
-    allowed=gate.allow(r,data)
-   if not allowed:decision='FILTER_BLOCK'
+   rejection=None
+   if allowed and options.enable_episode_lock and failed_episode is not None:
+    if r['setup']=='REVERSAL_PULLBACK_RELEASE' and r['side']==failed_episode['side'] and active is None and not locked:range_locked=True
+    if range_locked:allowed=False;rejection='STRUCTURAL_EPISODE_LOCK'
+   if allowed and r['setup']==EARLY_IFVG_SETUP and (early_ifvg_used or active is not None):
+    allowed=False;rejection='EARLY_IFVG_SESSION_LIMIT' if early_ifvg_used else 'EARLY_IFVG_ACTIVE_POSITION'
+   if not allowed:decision=rejection or 'FILTER_BLOCK'
    elif locked:decision='DAILY_LOCK'
-   elif active is None:active=position_cls(r,i,mode);decision='ENTER'
+   elif active is None:
+    active=position_cls(hybrid_row(r,data,options.enable_hybrid_sl),i,mode);decision='ENTER'
+    if r['setup']==EARLY_IFVG_SETUP:early_ifvg_used=True
    elif r['setup'].startswith('SMC_NEW_'):decision='NEW_SETUP_ACTIVE_BLOCK'
    elif active.r['side']==r['side']:decision='SAME_SIDE_ACTIVE'
    else:
@@ -658,9 +872,9 @@ def replay(data,rows,mode,position_cls,prefix=False,gate=None):
     if 'tight' in mode and r['setup']!='CISD_RECLAIM':ok=br>=1.0 and r['body_A']>=1.0 and r['bodypct']>=.65
     if ok:
      finish(i,o[i],'OSRE_'+r['setup']);decision='SWITCH' if not locked else 'EXIT_ONLY_DAILY_LOCK'
-     if not locked:active=position_cls(r,i,mode)
+     if not locked:active=position_cls(hybrid_row(r,data,options.enable_hybrid_sl),i,mode)
     else:decision='MAJOR_STRUCTURE_BLOCK'
-   audit.append(dict(r,mode=mode,decision=decision,active_before=None if p is None else p.r['signal_time']))
+   audit.append(dict(active.r if decision in ('ENTER','SWITCH') else r,mode=mode,decision=decision,active_before=None if p is None else p.r['signal_time']))
   if prefix and i==len(t)-1:
    state=None if active is None else dict(row=active.r,stop=active.stop,stop_reason=active.sr,peak=active.peak,mae=active.mae)
    return out,audit,state
@@ -673,12 +887,11 @@ def replay(data,rows,mode,position_cls,prefix=False,gate=None):
  return out,audit
 
 
-PROFILE='SMC59'
-PROFILES=('CORE','SMC56','SMC57','SMC58','SMC59')
+PROFILE='SMC56'
 IMAGE_RULES=[('SMC20','SMC_NEW_DOUBLE',[('sweep_delay','>=',6),('shift_displacement','<=',1)]),('SMC19','SMC_NEW_FVG',[('shift_displacement','<=',1.2),('shift_gap','<=',.2)]),('SMC22','SMC_NEW_DOUBLE',[('shift_body','<=',.6),('shift_ratio','<=',.4)]),('SMC21','SMC_NEW_FVG',[('mother_bars','>=',1),('shift_displacement','<=',1.2)])]
 RULES=[(n,z['setup'],z['conditions']) for n,z in zip(['CB-A','CB-B','CB-C','CB-D','CB-E','DB1','DB2','DB3','DB4','FV1','FV2','FV3','FV4','CB1','CB2','CB3','CB4'],WINNER_SAFE+NEXT_SMC)]
 GENERIC={'daypos','failed_attempts10','failed_attempts20','overextension10','ref_range_A','break_A','efficiency10','range_rejects20','adverse_body5m3','pullback_age'}
-PRI={'SMC_NEW_DOUBLE':1,'SMC_NEW_RANGE':2,'SMC_NEW_FVG':3}
+PRI={'SMC_NEW_DOUBLE':1,'SMC_NEW_RANGE':2,'SMC_NEW_FVG':3,'SMC_NEW_EARLY_IFVG':4}
 
 def image_features(r,d):
     """Reconstructed SMC19–22 features; numeric parity with 208 saved feature rows.
@@ -702,8 +915,8 @@ def image_features(r,d):
         if pp and L[q]<L[pp[-1]] and Z[q]>L[pp[-1]]:f['sweep_delay']=j-q
     return f
 
-def core_candidates(day,g):
-    d,rows,_,_=le.eng.candidates(day,g)
+def core_candidates(day,g,options=DEFAULT_OPTIONS):
+    d,rows,_,_=le.eng.candidates(day,g,enable_mss_delay=options.enable_mss_delay)
     accepted=[]
     for r in le.prepare(d,rows):
         f=le.next_features(r,d) if r['qualified'] else {}
@@ -716,12 +929,12 @@ def reject(r,why,remove=False):
     r['qualified']=False
     return not remove
 
-def prepare_candidates(day,g,previous=None,profile=PROFILE):
+def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS):
     # previous=(PDH,PDL,PDC); None if continuity unavailable.
     p=previous[:2] if previous else None
-    d,rows=core_candidates(day,g)
+    d,rows=core_candidates(day,g,options)
     if profile=='CORE': return d,rows
-    if profile not in ('SMC56','SMC57','SMC58','SMC59'): raise ValueError('Unknown strategy profile')
+    if profile!=PROFILE: raise ValueError('Unknown profile; use SMC56 or CORE.')
     for r in rows:
         if r['qualified']:r['lock_features']=le.feat(r,d)
     for s in (1,-1):
@@ -764,6 +977,12 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE):
         if any(r['setup']==sc and finite_match(f,q) for _,sc,q in RULES):continue
         if any(r['setup']==sc and finite_match(im,q) for _,sc,q in IMAGE_RULES):continue
         rows.append(r)
+    if options.enable_early_ifvg:
+        early=early_ifvg_candidates(day,d)
+        if early:
+            accepted,_=guard(d,early,p)
+            seen={(r['signal_time'],r['side']) for r in rows if r['qualified']}
+            rows.extend(r for r in accepted if (r['signal_time'],r['side']) not in seen)
     rows.sort(key=lambda r:(r['entry_time'],PRI.get(r['setup'],0),r['side']))
     # Extended rules use same-side matching pattern features calculated from raw OHLC.
     result=[]
@@ -782,11 +1001,11 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE):
         if not blocked:result.append(r)
     return d,result
 
-def run_session(day,g,previous=None,profile=PROFILE,prefix=False):
-    d,rows=prepare_candidates(day,g,previous,profile)
+def run_session(day,g,previous=None,profile=PROFILE,prefix=False,options=DEFAULT_OPTIONS):
+    if profile == "CORE": options=CORE_OPTIONS
+    d,rows=prepare_candidates(day,g,previous,profile,options)
     cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
-    gate=StructuralPullbackGate(d,rows) if profile=='SMC59' else MajorRangeGate() if profile=='SMC58' else ConsolidationGate() if profile=='SMC57' else None
-    return replay(d,rows,le.CFG[2],cls,prefix,gate=gate)
+    return replay(d,rows,le.CFG[2],cls,prefix,options)
 
 # ---- Public backtest CLI and shared market-data loader ----
 EXPECTED=pd.date_range('2000-01-01 09:15',periods=375,freq='min').strftime('%H:%M').tolist()
@@ -817,8 +1036,8 @@ def sessions(paths,year=None,month=None,date=None,use_packaged_coverage=False):
     return tasks,excluded
 
 def execute_task(task):
-    day,g,p,profile=task
-    tr,audit=run_session(day,g,p,profile)
+    day,g,p,profile,*extra=task
+    tr,audit=run_session(day,g,p,profile,options=extra[0] if extra else DEFAULT_OPTIONS)
     for r in tr+audit:
         for key in ('lock_features','external','htf','continuation','ctx'):r.pop(key,None)
     return day,tr,audit
@@ -845,7 +1064,9 @@ def main():
     from concurrent.futures import ProcessPoolExecutor
     from datetime import datetime
     parser=argparse.ArgumentParser(description='NIFTY fresh index replay. SMC56 research reconstruction; terminal only.')
-    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=PROFILES,default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-entries',action='store_true');a=parser.parse_args()
+    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=['CORE',PROFILE],default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-entries',action='store_true');a=parser.parse_args()
+    options=CORE_OPTIONS if a.profile == "CORE" else DEFAULT_OPTIONS
+    print("Experimental options:",options,flush=True)
     if a.workers<1:parser.error('workers must be positive')
     month=None
     if a.month:
@@ -874,7 +1095,7 @@ def main():
         for i,(day,rows,au) in enumerate(results,1):
             tr.extend(rows)
             if i%25==0 or i==len(tasks):print(f'Processed {i}/{len(tasks)} sessions',flush=True)
-    items=[(*t,a.profile) for t in tasks]
+    items=[(*t,a.profile,options) for t in tasks]
     if a.workers==1:collect(map(execute_task,items))
     else:
         with ProcessPoolExecutor(max_workers=a.workers,mp_context=mp.get_context('spawn')) as pool:collect(pool.map(execute_task,items,chunksize=2))
