@@ -1,0 +1,451 @@
+"""Read shared NIFTY CSV/XLSX candles; alert after the entry candle completes.
+
+No broker data requests or orders. Uses the current workspace's live.decision().
+"""
+from pathlib import Path
+from datetime import datetime, timedelta, time as clock_time
+from zoneinfo import ZoneInfo
+import argparse
+import calendar
+import hashlib
+import json
+import logging
+import os
+import signal
+import sqlite3
+import sys
+import time
+import zipfile
+import numpy as np
+import pandas as pd
+import live as adapter
+
+IST = ZoneInfo('Asia/Kolkata')
+ROOT = Path(__file__).resolve().parents[1]
+OHLC = ['open', 'high', 'low', 'close']
+
+
+class FeedError(ValueError):
+    pass
+
+
+class FeedUnavailable(FeedError):
+    """The collector has not created or populated today's source yet."""
+    pass
+
+
+def session_phase(now, allow_weekend=False):
+    now = now.astimezone(IST)
+    if not allow_weekend and now.weekday() >= 5:
+        return 'closed'
+    if now.time().replace(tzinfo=None) >= clock_time(15, 30):
+        return 'closed'
+    if now.time().replace(tzinfo=None) < clock_time(9, 14):
+        return 'waiting'
+    return 'monitoring'
+
+
+def discover_reference():
+    value = os.environ.get('NIFTY_REFERENCE_ROOT')
+    if value:
+        return Path(value).expanduser()
+    for parent in ROOT.parents:
+        candidate = parent/'OptionsGreeksEngine_2'
+        if (candidate/'niftyohlcdata').is_dir():
+            return candidate
+    for candidate in (Path('/root/optionsgreekspro/OptionsGreeksEngine_2'),
+                      Path.home()/'optionsgreekspro/OptionsGreeksEngine_2'):
+        if (candidate/'niftyohlcdata').is_dir():
+            return candidate
+    return None
+
+
+def select_files(directory, explicit, day):
+    if explicit:
+        paths = [Path(p).expanduser() for p in explicit]
+    else:
+        if directory is None:
+            raise FeedError('Set NIFTY_DATA_DIR or supply --file with the shared CSV/XLSX path')
+        previous = day.replace(day=1)-timedelta(days=1)
+        periods = {(day.year, day.month), (previous.year, previous.month)}
+        names = {name.lower(): number for number in range(1, 13)
+                 for name in (calendar.month_name[number], calendar.month_abbr[number], str(number), f'{number:02d}')}
+        names['sept'] = 9
+        paths = []
+        for path in Path(directory).glob('nifty_*_1min.*'):
+            parts = path.stem.lower().split('_')
+            if len(parts) != 4 or path.suffix.lower() not in ('.csv', '.xlsx'):
+                continue
+            try:
+                period = (int(parts[1]), names[parts[2]])
+            except (ValueError, KeyError):
+                continue
+            if period in periods:
+                paths.append(path)
+    if not paths or any(not p.is_file() for p in paths):
+        raise FeedUnavailable('Shared candle file not found; waiting for collector')
+    return sorted(paths)
+
+
+def parse_times(values):
+    # Reference workbooks use DD-MM-YYYY HH:MM; packaged CSVs use ISO.
+    if pd.api.types.is_datetime64_any_dtype(values):
+        parsed = pd.to_datetime(values, errors='raise')
+    else:
+        text = values.astype(str)
+        iso = text.str.match(r'^\d{4}-\d{2}-\d{2}')
+        result = []
+        for mask, kwargs in ((iso, {'format': 'ISO8601'}), (~iso, {'format': 'mixed', 'dayfirst': True})):
+            if mask.any():
+                result.append(pd.to_datetime(text[mask], errors='raise', **kwargs))
+        parsed = pd.concat(result).sort_index()
+    if parsed.dt.tz is not None:
+        parsed = parsed.dt.tz_convert(IST).dt.tz_localize(None)
+    return parsed
+
+
+class SharedFeed:
+    def __init__(self, sheet='1min'):
+        self.sheet, self.signature, self.cached = sheet, None, None
+        self.read_at, self.updated_at = None, None
+
+    def read(self, paths):
+        signature = tuple((str(p.resolve()), p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
+        if signature == self.signature:
+            return self.cached
+        frames = []
+        latest_label, latest_path = None, None
+        for path in paths:
+            if path.suffix.lower() == '.xlsx':
+                frame = pd.read_excel(path, sheet_name=self.sheet, engine='openpyxl')
+            elif path.suffix.lower() == '.csv':
+                frame = pd.read_csv(path)
+            else:
+                raise FeedError('Only .csv and .xlsx candle sources are supported')
+            frame.columns = frame.columns.astype(str).str.strip().str.lower()
+            if not {'datetime', *OHLC}.issubset(frame.columns):
+                raise FeedError('Source requires datetime, open, high, low, close columns')
+            frame = frame[['datetime', *OHLC]].dropna(how='all').copy()
+            if not frame.empty:
+                frame['datetime'] = parse_times(frame.datetime)
+                for column in OHLC:
+                    frame[column] = pd.to_numeric(frame[column], errors='raise').astype(float)
+                frames.append(frame)
+                if latest_label is None or frame.datetime.max() > latest_label:
+                    latest_label, latest_path = frame.datetime.max(), path
+        current = tuple((str(p.resolve()), p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
+        if current != signature:
+            raise FeedError('Collector updated the file during this read; retrying')
+        if not frames:
+            raise FeedUnavailable('Shared candle source is empty; waiting for collector')
+        raw = pd.concat(frames, ignore_index=True).sort_values('datetime').reset_index(drop=True)
+        if raw.datetime.isna().any() or not raw.datetime.eq(raw.datetime.dt.floor('min')).all():
+            raise FeedError('Candle timestamps must be start-labelled whole minutes')
+        raw = raw[raw.datetime.dt.strftime('%H:%M').between('09:15', '15:29')].copy()
+        if raw.datetime.duplicated().any():
+            raise FeedError('Duplicate candle timestamps; refusing ambiguous shared history')
+        if (not np.isfinite(raw[OHLC].to_numpy(float)).all() or (raw[OHLC] <= 0).any().any()
+            or (raw.high < raw[['open', 'low', 'close']].max(axis=1)).any()
+            or (raw.low > raw[['open', 'high', 'close']].min(axis=1)).any()):
+            raise FeedError('Invalid OHLC values in shared source')
+        self.signature, self.cached = signature, raw
+        self.read_at = datetime.now(IST).isoformat(timespec='seconds')
+        saved_mtime = next(item[1] for item in current if item[0] == str(latest_path.resolve()))
+        self.updated_at = datetime.fromtimestamp(saved_mtime/1e9, IST).isoformat(timespec='seconds')
+        return raw
+
+
+def previous_context(raw, local, history=None):
+    sources = [raw] + ([history] if history is not None else [])
+    candidates = []
+    for source in sources:
+        prior = source[source.datetime.dt.date < local.date()]
+        if not prior.empty:
+            candidates.append(prior.datetime.dt.date.max())
+    if not candidates:
+        raise FeedError('Previous complete session is missing; supply --previous-file')
+    day = max(candidates)
+    if (local.date()-day).days <= 4:
+        for source in sources:
+            group = source[source.datetime.dt.date == day]
+            if group.datetime.dt.strftime('%H:%M').tolist() == adapter.engine.EXPECTED:
+                return (float(group.high.max()), float(group.low.min()), float(group.close.iloc[-1]))
+    raise FeedError('Previous complete session is missing; backfill collector history or supply --previous-file')
+
+
+def load_previous(explicit, day):
+    paths = explicit or [p for year in {day.year, day.year-1}
+                         if (p := ROOT/f'data/NIFTY_{year}_1min.csv').is_file()]
+    return SharedFeed().read([Path(p) for p in paths]) if paths else None
+
+
+def evaluate(raw, now, profile, history=None):
+    local = pd.Timestamp(now.astimezone(IST).replace(tzinfo=None))
+    boundary = local.floor('min')
+    today = raw[raw.datetime.dt.date == local.date()]
+    completed = today[today.datetime + pd.Timedelta(minutes=1) <= boundary]
+    if completed.empty:
+        raise FeedUnavailable("Waiting for today's first completed candle")
+    expected = boundary-pd.Timedelta(minutes=1)
+    latest = completed.datetime.iloc[-1]
+    if latest != expected:
+        raise FeedError(f'Stale shared candles: latest {latest:%H:%M}, expected {expected:%H:%M} IST')
+    labels = pd.date_range(local.normalize()+pd.Timedelta(hours=9, minutes=15), latest, freq='min')
+    if completed.datetime.tolist() != labels.tolist():
+        raise FeedError("Today's candles have gaps; waiting for collector backfill")
+    previous = previous_context(raw, local, history)
+    # Only the actual OPEN of the latest completed candle is exposed to the
+    # strategy. Its high/low/close never enter the opening-minute decision.
+    opening = completed.iloc[-1]
+    result = adapter.decision(completed.iloc[:-1].copy(),
+        {'datetime': latest, 'open': float(opening.open)}, previous, profile,
+        adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS)
+    result['confirmed_at'] = now.astimezone(IST).isoformat()
+    result['source_latest'] = str(latest)
+    result['delivery_mode'] = 'COMPLETED_ENTRY_CANDLE_DELAYED_CONFIRMATION'
+    return result
+
+
+def event_key(result, event):
+    identity = [result['profile'], str(event.get('date', result['as_of'][:10])),
+                event['action'], event['signal_time'], event['side'], event['setup']]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+class AlertLedger:
+    def __init__(self, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=5)
+        self.db.execute('CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL)')
+        self.db.commit()
+
+    def claim(self, key, payload):
+        with self.db:
+            cursor = self.db.execute('INSERT OR IGNORE INTO alerts VALUES (?, ?, ?)',
+                (key, 'attempting', json.dumps(payload, default=adapter.encode)))
+        return cursor.rowcount == 1
+
+    def finish(self, key, status):
+        with self.db:
+            self.db.execute('UPDATE alerts SET status=? WHERE id=?', (status, key))
+
+
+def format_ist(value):
+    if value is None:
+        return 'not available'
+    stamp = pd.Timestamp(value)
+    stamp = stamp.tz_localize(IST) if stamp.tzinfo is None else stamp.tz_convert(IST)
+    return stamp.strftime('%Y-%m-%d %H:%M:%S IST')
+
+
+def alert_text(result, event, send_started_at=None):
+    exit_line = ''
+    if event['action'] == 'EXIT':
+        exit_line = (f'Model exit: {event.get("exit_time", "-")} | Exit price: {event.get("exit_price", "-")}\n'
+                     f'Reason: {event.get("reason", "-")} | Net index points: {event.get("net", "-")}\n')
+    return (f'NIFTY PULLBACK {"ENTRY" if event["action"] == "BUY_OPTION" else "EXIT"} | {event["side"]}\n'
+            f'Setup: {event["setup"]} | {result["profile"]}\n'
+            f'Signal candle start: {result["as_of"][:10]} {event["signal_time"]}:00 IST\n'
+            f'Model entry: {event.get("entry_time", "-")} | Entry price: {event.get("entry", "-")}\n'
+            f'{exit_line}'
+            f'SL: {event.get("sl", "-")}\n'
+            f'Data file updated: {format_ist(result.get("source_updated_at"))}\n'
+            f'Data read: {format_ist(result.get("source_read_at"))}\n'
+            f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}\n'
+            f'Telegram send started: {format_ist(send_started_at)}\n'
+            'Delayed confirmation from completed candles. SHADOW signal; no broker order.')
+
+
+class TelegramAudit:
+    """Append plain-text Telegram messages and outcomes to an IST-dated file."""
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    def write(self, status, key, message=''):
+        now = datetime.now(IST)
+        path = self.directory/f'telegram_{now:%Y-%m-%d}.txt'
+        with path.open('a', encoding='utf-8', newline='\n') as stream:
+            stream.write(f'[{now:%Y-%m-%d %H:%M:%S} IST] {status} | id={key}\n')
+            if message:
+                stream.write(message+'\n')
+            stream.write('\n')
+
+
+def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, audit=None):
+    for event in result['actions']:
+        if event['action'] != 'BUY_OPTION' and not include_exits:
+            continue
+        key = event_key(result, event)
+        message = alert_text(result, event, datetime.now(IST).isoformat(timespec='seconds'))
+        if audit is not None:
+            audit.write('DRY_RUN_NOT_SENT' if dry_run else 'SIGNAL_DETECTED', key, message)
+        if dry_run:
+            logger.info('DRY_RUN signal=%s', json.dumps(event, default=adapter.encode))
+            continue
+        if not ledger.claim(key, event):
+            if audit is not None:
+                audit.write('DUPLICATE_SUPPRESSED', key)
+            logger.info('DUPLICATE_SUPPRESSED signal=%s %s', event['signal_time'], event['side'])
+            continue
+        try:
+            sender(message)
+        except Exception:
+            # A timeout may still mean Telegram accepted the message.
+            ledger.finish(key, 'delivery_unknown')
+            if audit is not None:
+                audit.write('DELIVERY_UNKNOWN', key)
+            logger.error('TELEGRAM_DELIVERY_UNKNOWN signal=%s; inspect Telegram/logs; automatic retry suppressed',
+                         event['signal_time'])
+        else:
+            ledger.finish(key, 'sent')
+            if audit is not None:
+                audit.write('TELEGRAM_SENT', key)
+            logger.info('TELEGRAM_SENT signal=%s %s %s', event['signal_time'], event['side'], event['setup'])
+
+
+def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False, include_exits=True):
+    now = datetime.now(IST)
+    message = (f'NIFTY PULLBACK MONITOR STARTED\nStarted: {now:%Y-%m-%d %H:%M:%S} IST\n'
+               f'Profile: {profile}\nHours: 09:14-15:30 IST\n'
+               f'Alerts: {"entries and exits" if include_exits else "entries only"}\n'
+               f'Source: {source}\nWaiting for fresh completed candles when data is unavailable.\n'
+               'SHADOW notifications only; no broker orders.')
+    key = hashlib.sha256(f'start:{now.isoformat()}:{os.getpid()}:{time.time_ns()}'.encode()).hexdigest()
+    audit.write('STARTUP_DRY_RUN_NOT_SENT' if dry_run else 'MONITOR_START_NOTIFICATION', key, message)
+    if dry_run:
+        logger.info('DRY_RUN monitor started; Telegram not contacted')
+        return
+    if not ledger.claim(key, {'type':'MONITOR_STARTED','started_at':now.isoformat()}):
+        return
+    try:
+        sender(message)
+    except Exception:
+        ledger.finish(key, 'delivery_unknown')
+        audit.write('STARTUP_DELIVERY_UNKNOWN', key)
+        logger.error('TELEGRAM_STARTUP_DELIVERY_UNKNOWN; monitor will continue')
+    else:
+        ledger.finish(key, 'sent')
+        audit.write('STARTUP_SENT', key)
+        logger.info('TELEGRAM_STARTUP_SENT')
+
+
+def main():
+    reference = discover_reference()
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--data-dir', type=Path, default=os.environ.get('NIFTY_DATA_DIR') or (reference/'niftyohlcdata' if reference else None))
+    p.add_argument('--file', type=Path, nargs='+', help='Shared source(s); include previous month at a month boundary')
+    p.add_argument('--sheet', default='1min')
+    p.add_argument('--previous-file', type=Path, nargs='+', help='Previous-day history fallback; defaults to packaged historical CSVs')
+    p.add_argument('--profile', choices=['CORE', adapter.engine.PROFILE], default=adapter.engine.PROFILE)
+    p.add_argument('--poll', type=float, default=2.)
+    p.add_argument('--fetch-second', type=int, default=5, help='Wait until this second before inspecting a new minute')
+    p.add_argument('--dry-run', action='store_true', help='Log signals; do not contact Telegram or claim alert IDs')
+    p.set_defaults(include_exits=True)
+    p.add_argument('--include-exits', action='store_true', help='Send entry and exit notifications (default)')
+    p.add_argument('--entries-only', dest='include_exits', action='store_false', help='Disable exit notifications')
+    p.add_argument('--allow-weekend', action='store_true', help='For a confirmed special weekend session')
+    p.add_argument('--check', action='store_true', help='Inspect source and exit; no Telegram')
+    p.add_argument('--replay-at', help='Offline confirmation time in IST, e.g. 2026-12-11T09:28:05; no Telegram')
+    p.add_argument('--state-db', type=Path, default=os.environ.get('NIFTY_MONITOR_STATE_DB', str(ROOT/'live/state/pullback_alerts.sqlite3')))
+    p.add_argument('--log-dir', type=Path, default=os.environ.get('NIFTY_MONITOR_LOG_DIR', str(ROOT/'live/logs')))
+    a = p.parse_args()
+    if a.poll <= 0 or not 0 <= a.fetch_second <= 50:
+        p.error('Invalid poll or fetch-second')
+    now = datetime.now(IST)
+    feed = SharedFeed(a.sheet)
+    if a.check or a.replay_at:
+        at = pd.Timestamp(a.replay_at) if a.replay_at else pd.Timestamp(now)
+        at = at.tz_localize(IST) if at.tzinfo is None else at.tz_convert(IST)
+        paths = select_files(a.data_dir, a.file, at.date())
+        raw = feed.read(paths)
+        if a.check:
+            last_day = raw.datetime.dt.date.max()
+            last_session = raw[raw.datetime.dt.date == last_day]
+            missing = sorted(set(adapter.engine.EXPECTED)-set(last_session.datetime.dt.strftime('%H:%M')))
+            print(json.dumps({'files': [str(x) for x in paths], 'sheet': a.sheet, 'rows': len(raw),
+                              'first': str(raw.datetime.min()), 'latest': str(raw.datetime.max()),
+                              'latest_session_rows': len(last_session), 'latest_session_missing_labels': missing,
+                              'telegram': 'NOT_SENT'}))
+        else:
+            print(json.dumps(evaluate(raw, at.to_pydatetime(), a.profile, load_previous(a.previous_file, at.date())), default=adapter.encode))
+        return
+    a.log_dir.mkdir(parents=True, exist_ok=True)
+    logger = logging.getLogger('nifty_pullback_monitor')
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    formatter = logging.Formatter('%(asctime)s %(levelname)s %(message)s')
+    formatter.converter = lambda _: datetime.now(IST).timetuple()
+    for handler in (logging.StreamHandler(sys.stdout),
+                    logging.FileHandler(a.log_dir/f'nifty_monitor_{now:%Y-%m-%d}.log', encoding='utf-8')):
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
+    if session_phase(now, a.allow_weekend) == 'closed':
+        logger.info('SESSION_CLOSED: stop at 15:30 IST; weekends skipped')
+        return
+    if not a.dry_run and not (os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID')):
+        p.error('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, use MONITOR_ENV_FILE, or --dry-run')
+    def stop(_signum, _frame):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    ledger = None if a.dry_run else AlertLedger(a.state_db)
+    audit = TelegramAudit(a.log_dir)
+    audit.write('MONITOR_STARTED', '-', f'profile={a.profile} | dry_run={a.dry_run}')
+    source = ', '.join(str(p) for p in a.file) if a.file else str(a.data_dir or 'shared NIFTY file')
+    announce_start(ledger, adapter.telegram, logger, audit, a.profile, source, a.dry_run, a.include_exits)
+    history = None
+    logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; one completed-candle delivery delay',
+                a.profile, a.dry_run)
+    last_stamp, last_error, retry_at = None, None, None
+    try:
+        while True:
+            now = datetime.now(IST)
+            phase = session_phase(now, a.allow_weekend)
+            if phase == 'closed':
+                break
+            if phase == 'waiting' or now.second < a.fetch_second:
+                time.sleep(min(a.poll, 5.))
+                continue
+            if retry_at is not None and now < retry_at:
+                time.sleep(min(a.poll, (retry_at-now).total_seconds()))
+                continue
+            try:
+                paths = select_files(a.data_dir, a.file, now.date())
+                raw = feed.read(paths)
+                expected = pd.Timestamp(now.replace(tzinfo=None)).floor('min')-pd.Timedelta(minutes=1)
+                if expected != last_stamp:
+                    if history is None:
+                        history = load_previous(a.previous_file, now.date())
+                    result = evaluate(raw, now, a.profile, history)
+                    # Suppress a slow replay that crossed the cutoff/minute.
+                    finished = datetime.now(IST)
+                    if session_phase(finished, a.allow_weekend) == 'closed':
+                        break
+                    if finished.replace(second=0, microsecond=0) != now.replace(second=0, microsecond=0):
+                        raise FeedError('Minute changed during evaluation; suppressing late decision')
+                    result['source_updated_at'] = feed.updated_at
+                    result['source_read_at'] = feed.read_at
+                    result['signal_detected_at'] = finished.isoformat(timespec='seconds')
+                    result['confirmed_at'] = result['signal_detected_at']
+                    deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit)
+                    last_stamp, last_error, retry_at = expected, None, None
+                    logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s',
+                                result['source_latest'], feed.read_at, result['signal_detected_at'], len(result['actions']))
+            except (FeedError, OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile) as exc:
+                unavailable = isinstance(exc, (FeedUnavailable, FileNotFoundError, pd.errors.EmptyDataError))
+                retry_at = datetime.now(IST)+timedelta(minutes=1) if unavailable else None
+                detail = str(exc) if isinstance(exc, FeedError) else type(exc).__name__
+                error = (now.strftime('%H:%M'), detail)
+                if error != last_error:
+                    logger.warning('WAITING_FOR_FEED %s; retry_in=%ss', detail, 60 if unavailable else a.poll)
+                    last_error = error
+            time.sleep(a.poll)
+    finally:
+        if ledger is not None:
+            ledger.db.close()
+        logger.info('STOP: monitor ended; shared collector untouched')
+
+
+if __name__ == '__main__':
+    main()
