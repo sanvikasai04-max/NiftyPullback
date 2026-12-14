@@ -22,8 +22,13 @@ class StrategyOptions:
     enable_mss_delay: bool = False
     enable_episode_lock: bool = False
     enable_hybrid_sl: bool = False
+    # Internal research options; the normal SMC56 profile enables both below.
+    structural_sl: str = "off"  # off | all | support
+    enable_ssl6: bool = False
 
-DEFAULT_OPTIONS = StrategyOptions(True, True, True, True)
+# Preserve the four original enabled options; add support-only Structural SL + SSL6.
+DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
+                                  structural_sl="support", enable_ssl6=True)
 CORE_OPTIONS = StrategyOptions()
 EARLY_IFVG_SETUP = 'SMC_NEW_EARLY_IFVG'
 
@@ -859,6 +864,94 @@ def round10_feat(r,d,previous):
  return f
 
 
+# ---- Structural SL / SSL6 (enabled in default SMC56, 14 Dec 2026) ----
+def ssl_support_flags(data, r, target):
+    """Exact causal FVG/OB/sweep predicates from the selective SL research.
+    Direction-normalized; only completed bars through the signal are inspected.
+    """
+    o,h,l,c,t,ix=data
+    i=ix[r['signal_time']]; s=1 if r['side']=='CE' else -1
+    H=h if s==1 else -l; L=l if s==1 else -h; C=s*c; O=s*o
+    z=s*float(r['sl']); p0=s*float(target)
+    if z-p0<=E:return False,False,False
+    piv=[j for j in range(max(2,i-30),i-1)
+         if L[j]<=min(L[j-2:j])+E and L[j]<=min(L[j+1:j+3])+E]
+    sweep=any(p0-2<=L[j]<=z+2 and any(
+        L[k]<L[j]-E and C[k]>L[j]+E and abs(L[k]-p0)<=2
+        and min(L[k:i+1])>=p0-E and C[i]>L[j]+E
+        for k in range(max(j+3,i-10),i+1)) for j in piv)
+    def retest(j,lo,hi):
+        return lo<=z+2 and hi>=p0-2 and C[i]>hi+E and any(
+            L[k]<=hi+E and H[k]>=lo-E and abs(L[k]-p0)<=2
+            and min(C[k:i+1])>=lo-E
+            for k in range(max(j+1,i-10),i+1))
+    fvg=False; ob=False
+    for j in range(max(2,i-30),i):
+        if (L[j]>H[j-2]+E and C[j-1]>O[j-1]
+            and C[j-1]-O[j-1]>=.6*max(E,H[j-1]-L[j-1])
+            and retest(j,H[j-2],L[j])):fvg=True
+        if (j>=5 and C[j]>O[j] and C[j]-O[j]>=.6*max(E,H[j]-L[j])
+            and C[j]>max(H[j-5:j])+E):
+            q=next((q for q in range(j-1,max(-1,j-4),-1) if C[q]<O[q]),None)
+            if q is not None and retest(j,L[q],H[q]):ob=True
+    return bool(fvg),bool(ob),bool(sweep)
+
+
+def apply_structural_sl(day,g,data,rows,options):
+    """Modify only already-qualified CORE P1-P3, after all entry filters.
+    Recompute the original checkpoint pullback extreme; no saved trade IDs.
+    All mode also permits a tighter structural stop, as in the original test.
+    Support mode permits only wider stops with any one valid support.
+    """
+    mode=options.structural_sl
+    if mode=='off':return rows
+    if mode not in ('all','support'):raise ValueError('Unknown structural SL mode: '+str(mode))
+    raw=le.eng.se.checkpoint.frame(le.eng.se.session(g),day)
+    lookup={(x['time'],'CE' if x['side']=='BUY' else 'PE'):x
+            for x in raw.to_dict('records')}
+    out=[]
+    for r in rows:
+        x=lookup.get((r['signal_time'],r['side']))
+        if not (r['qualified'] and r['setup']=='CORE' and x is not None
+                and 1<=r.get('pullback',0)<=3):
+            out.append(r);continue
+        sign=1 if r['side']=='CE' else -1
+        old_sl=float(r['sl']); target=float(x['pullback_extreme'])
+        old=sign*(r['entry']-old_sl); risk=sign*(r['entry']-target); extra=risk-old
+        if not (math.isfinite(target) and old>0 and 0<risk<=30+E and extra<=10+E
+                and abs(extra)>=E):
+            out.append(r);continue
+        fvg,ob,sweep=ssl_support_flags(data,r,target)
+        if mode=='support' and not (fvg or ob or sweep):
+            out.append(r);continue
+        out.append(dict(r,sl=target,risk_A=risk/r['A'],ssl_original_sl=old_sl,
+                        ssl_original_risk=old,ssl_extra_risk=extra,
+                        ssl_mode=mode,ssl_fvg=fvg,ssl_ob=ob,ssl_sweep=sweep))
+    return out
+
+
+def entry_stop_row(r,data,options):
+    # An explicitly selected new structural stop takes precedence on that row.
+    # Otherwise preserve the uploaded engine's existing optional hybrid rule.
+    if 'ssl_original_sl' in r:return r
+    return hybrid_row(r,data,options.enable_hybrid_sl)
+
+
+def ssl6_can_switch(active,r,data,i,options):
+    """Only a pre-qualified opposite SWEEP_MSS_OB after original SL touch.
+    Scan completed candles from the active fill through i-1, never bar i.
+    Called only after existing candidate, daily-lock and same-side gates.
+    """
+    if not options.enable_ssl6 or i<=active.k:return False
+    if not r['qualified'] or r['setup']!='SWEEP_MSS_OB' or r['side']==active.r['side']:return False
+    old=active.r.get('ssl_original_sl')
+    if old is None or active.r.get('ssl_extra_risk',0)<=E:return False
+    o,h,l,c,t,ix=data; s=active.s
+    if s*(c[i-1]-active.entry)>=0:return False
+    adv=l if s==1 else h
+    return bool(np.any(s*(adv[active.k:i]-old)<=E))
+
+
 # Chronological replay: original selected SMC modifications plus open-only prefix boundary.
 def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
@@ -866,7 +959,11 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
  for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
  def finish(i,px,reason):
   nonlocal active,locked,failed_episode
-  tr=active.finish(t[i],px,reason);out.append(tr)
+  tr=active.finish(t[i],px,reason)
+  if 'ssl_original_sl' in active.r:
+   tr.update({k:v for k,v in active.r.items() if k.startswith('ssl_')})
+  if getattr(active,'ssl6_exit',False):tr['ssl6_switch']=True
+  out.append(tr)
   if options.enable_episode_lock and reason=='SL' and tr['net']<0 and active.r['setup']=='REVERSAL_PULLBACK_RELEASE' and failed_episode is None:
    failed_episode=build_failed_episode(data,piv,active,i,i-1)
   locked|=tr['net']>=150;active=None
@@ -898,16 +995,19 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
    if not allowed:decision=rejection or 'FILTER_BLOCK'
    elif locked:decision='DAILY_LOCK'
    elif active is None:
-    active=position_cls(hybrid_row(r,data,options.enable_hybrid_sl),i,mode);decision='ENTER'
+    active=position_cls(entry_stop_row(r,data,options),i,mode);decision='ENTER'
     if r['setup']==EARLY_IFVG_SETUP:early_ifvg_used=True
    elif r['setup'].startswith('SMC_NEW_'):decision='NEW_SETUP_ACTIVE_BLOCK'
    elif active.r['side']==r['side']:decision='SAME_SIDE_ACTIVE'
    else:
     s=active.s;profit=s*(c[i-1]-active.entry);ret=profit/max(active.peak,1e-9);pp=[z for z in piv if active.k<=z[0]<active.peak_i and z[1]==-s];level=pp[-1][2] if pp else active.r['sl'];br=-s*(c[i-1]-level)/r['A'];ok=(active.peak>=100 and ret>=.7) if r['setup']=='CISD_RECLAIM' else br>=.5
     if 'tight' in mode and r['setup']!='CISD_RECLAIM':ok=br>=1.0 and r['body_A']>=1.0 and r['bodypct']>=.65
-    if ok:
+    # SSL6 is an additional narrow release of the existing OSRE gate.
+    ssl6_override=not ok and ssl6_can_switch(active,r,data,i,options)
+    if ssl6_override:active.ssl6_exit=True
+    if ok or ssl6_override:
      finish(i,o[i],'OSRE_'+r['setup']);decision='SWITCH' if not locked else 'EXIT_ONLY_DAILY_LOCK'
-     if not locked:active=position_cls(hybrid_row(r,data,options.enable_hybrid_sl),i,mode)
+     if not locked:active=position_cls(entry_stop_row(r,data,options),i,mode)
     else:decision='MAJOR_STRUCTURE_BLOCK'
    audit.append(dict(active.r if decision in ('ENTER','SWITCH') else r,mode=mode,decision=decision,active_before=None if p is None else p.r['signal_time']))
   if prefix and i==len(t)-1:
@@ -1034,7 +1134,7 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIO
             f=fn(r,d)
             if any((sc=='ALL' or r['setup']==sc) and all(f[k]>=v if op=='>=' else f[k]<=v for k,op,v in q) for name,sc,q in ROUND_RULES[rnd]):blocked=True;break
         if not blocked:result.append(r)
-    return d,result
+    return d,apply_structural_sl(day,g,d,result,options)
 
 def run_session(day,g,previous=None,profile=PROFILE,prefix=False,options=DEFAULT_OPTIONS):
     if profile == "CORE": options=CORE_OPTIONS
@@ -1090,7 +1190,11 @@ def print_report(d,dates,entries=False):
     print('\nYEARLY\n'+y.to_string(float_format=lambda x:f'{x:.2f}'))
     if not d.empty:
         print('\nSETUP\n'+d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum').to_string(float_format=lambda x:f'{x:.2f}'))
-        if entries:print('\nTRADES\n'+d[RESULT_COLUMNS].to_string(index=False))
+        if entries:
+            extra=[k for k in ('ssl_mode','ssl_original_sl','ssl_extra_risk','ssl_fvg','ssl_ob','ssl_sweep','ssl6_switch') if k in d.columns]
+            print('\nTRADES\n'+d[RESULT_COLUMNS+extra].to_string(index=False))
+        if 'ssl_mode' in d.columns:print('Structural SL fills:',int(d.ssl_mode.notna().sum()),flush=True)
+        if 'ssl6_switch' in d.columns:print('SSL6 overrides:',int(d.ssl6_switch.eq(True).sum()),flush=True)
     print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={d.net.sum():.2f} INDEX POINTS',flush=True)
     print('Terminal only: no report files or cached results written.',flush=True)
 
