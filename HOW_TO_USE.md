@@ -39,6 +39,8 @@ Use your installed Python or activate the virtual environment before running the
 
 ## Run from CSV — terminal output only
 
+Before each backtest, the program checks `data/nifty_2026_dec*.xlsx` (case insensitive) and adds complete December 2026 trading dates missing from `data/NIFTY_2026_1min.csv`. Dates already present are left unchanged, including partial dates; repeated runs do not duplicate them. The Excel files stay unchanged. Incomplete or invalid new sessions are skipped with a message. Install the updated requirements for Excel support (`python -m pip install -r requirements.txt`). Close the master CSV in Excel before running so Windows can replace it safely. If replacement is denied but direct writing is allowed, the program keeps a `.bak` copy before writing. If the master is fully locked, the backtest continues using the merged data in memory and prints that the master was not saved; release the lock and run again to save the missing dates. This startup step updates the master CSV; the backtest itself still prints results without report files.
+
 ```powershell
 # All four years (default SMC59 profile)
 python -B backtest/backtest.py
@@ -49,12 +51,16 @@ python -B backtest/backtest.py --year 2026 --month 9
 # Equivalent month syntax
 python -B backtest/backtest.py --month sep2026
 # One trading day (includes individual trades)
-python -B backtest/backtest.py --date 2026-12-11
+python -B backtest/backtest.py --date 2026-12-11 --print-entries
 # Single CPU worker for a small machine
 python -B backtest/backtest.py --year 2026 --workers 1
 # Include individual trade rows for a longer period
 python -B backtest/backtest.py --year 2026 --print-entries
+# One day with entry details (replace the date as needed)
+python -B backtest/backtest.py --date 2026-12-11 --print-entries
 ```
+
+For a one-day run with entry details, use `--date YYYY-MM-DD --print-entries` in place of `--year 2026 --print-entries`. Replace `2026-12-11` above with the trading date you want. Run these commands from `NIFTY_SMC56_FINAL_Workspace_15591/NIFTY_Terminal_Workspace`.
 
 The validated December command (`python -B backtest/backtest.py --year 2026 --month 12`) should end with:
 

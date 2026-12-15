@@ -1147,8 +1147,9 @@ EXPECTED=pd.date_range('2000-01-01 09:15',periods=375,freq='min').strftime('%H:%
 OHLC=['open','high','low','close']
 RESULT_COLUMNS=['date','setup','side','signal_time','entry_time','entry','sl','exit_time','exit_price','reason','net','mfe','mae']
 
-def read_data(paths):
-    raw=pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True)
+def read_data(paths,raw=None):
+    if raw is None:raw=pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True)
+    else:raw=raw.copy();raw[OHLC]=raw[OHLC].apply(pd.to_numeric,errors='raise')
     ts=pd.to_datetime(raw.datetime,format='ISO8601',errors='raise')
     if ts.dt.tz is not None:ts=ts.dt.tz_convert('Asia/Kolkata').dt.tz_localize(None)
     if not ts.eq(ts.dt.floor('min')).all():raise ValueError('Timestamp must be start-labelled whole minutes')
@@ -1156,8 +1157,8 @@ def read_data(paths):
     raw['date']=ts.dt.strftime('%Y-%m-%d');raw['t']=ts.dt.strftime('%H:%M')
     return raw[raw.t.between('09:15','15:29')].sort_values('datetime')
 
-def sessions(paths,year=None,month=None,date=None,use_packaged_coverage=False):
-    raw=read_data(paths); tasks=[];excluded=[];prev=None;bad=set()
+def sessions(paths,year=None,month=None,date=None,use_packaged_coverage=False,raw=None):
+    raw=read_data(paths,raw); tasks=[];excluded=[];prev=None;bad=set()
     if use_packaged_coverage:
         c=pd.read_csv(ROOT/'doc/data_coverage.csv');bad=set(c.loc[~c.included,'date'])
     for day,g in raw.groupby('date',sort=True):
@@ -1223,8 +1224,16 @@ def main():
         except ValueError:parser.error('Date must be YYYY-MM-DD')
         if (a.year and a.year!=day.year) or (month and month!=day.month):parser.error('Conflicting date filter')
         a.year=day.year;month=day.month
+    from sync_monthly_data import sync_december_data,MasterLockedError
+    synced_raw=None
+    try:sync_december_data(ROOT/'data')
+    except MasterLockedError as exc:
+        print('Data sync: master CSV is locked; changes could not be saved. Close it in Excel and retry to save. Continuing with merged data in memory.',flush=True)
+        if not a.data:
+            others=sorted(p for p in (ROOT/'data').glob('NIFTY_*_1min.csv') if p.name!='NIFTY_2026_1min.csv')
+            synced_raw=pd.concat([exc.merged,*[pd.read_csv(p,float_precision='round_trip') for p in others]],ignore_index=True)
     paths=a.data or sorted((ROOT/'data').glob('NIFTY_*_1min.csv'))
-    tasks,excluded=sessions(paths,a.year,month,a.date,not a.data)
+    tasks,excluded=sessions(paths,a.year,month,a.date,not a.data,raw=synced_raw)
     if not tasks:parser.error('No complete regular sessions selected')
     dates=[x[0] for x in tasks]
     print('PROFILE',a.profile,'| FRESH OHLC REPLAY | sessions',len(tasks),flush=True)
