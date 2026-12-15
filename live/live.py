@@ -20,7 +20,7 @@ def encode(obj):
     raise TypeError(type(obj).__name__)
 
 def clean(r):
-    keep=('date','signal_time','entry_time','side','setup','reference','entry','sl','reason','net','exit_time','exit_price','decision')
+    keep=('date','signal_time','entry_time','side','setup','reference','entry','sl','reason','net','exit_time','exit_price','decision','mfe','mae')
     return {k:r[k] for k in keep if k in r}
 
 def decision(completed, opening, previous, profile=engine.PROFILE,options=engine.DEFAULT_OPTIONS):
@@ -47,7 +47,8 @@ def decision(completed, opening, previous, profile=engine.PROFILE,options=engine
         if r['entry_time']==now and r['decision'] in ('ENTER','SWITCH'):
             actions.append(dict(action='BUY_OPTION',**clean(r)))
     if pos:pos={**pos,'row':clean(pos['row'])}
-    return dict(profile=profile,mode='SHADOW_ONLY',as_of=str(ts),actions=actions,position=pos)
+    return dict(profile=profile,mode='SHADOW_ONLY',as_of=str(ts),actions=actions,position=pos,
+                completed_exits=[dict(action='EXIT',**clean(r)) for r in trades])
 
 def offline(at,profile,options=engine.DEFAULT_OPTIONS):
     ts=pd.Timestamp(at)

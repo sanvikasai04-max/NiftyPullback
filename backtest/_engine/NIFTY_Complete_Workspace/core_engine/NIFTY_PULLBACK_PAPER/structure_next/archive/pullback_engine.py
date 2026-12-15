@@ -26,7 +26,7 @@ class Lane:
             if c>self.limit+E and c>o+E:
                 body=c-o; span=h-l; clean=span>E and body/span>=.60-E and (h-c)/span<=.25+E
                 if clean:
-                    candidate=dict(time=b.t,side='BUY' if s==1 else 'SELL',reference=self.ref.t,ref_high=self.ref.h,ref_low=self.ref.l,breakout=s*self.limit,breakout_source=self.limit_t,close=b.c,body=round(body,2),body_pct=round(100*body/span,2),anchor=self.anchor.t,structure_reference=self.structure_ref or self.ref.t,pullback_extreme=s*self.pull_ext,pullback_extreme_time=self.pull_ext_t,body_ok=body<=25+E)
+                    candidate=dict(time=b.t,side='BUY' if s==1 else 'SELL',reference=self.ref.t,ref_high=self.ref.h,ref_low=self.ref.l,breakout=s*self.limit,breakout_source=self.limit_t,close=b.c,body=round(body,2),body_pct=round(100*body/span,2),anchor=self.anchor.t,structure_reference=self.structure_ref or self.ref.t,pullback_extreme=s*self.pull_ext,pullback_extreme_time=self.pull_ext_t,body_ok=body<=30+E)
                 ev.append(('BREAK' if clean else 'UNCLEAN_BREAK',self.ref.t))
                 # An unclean break does not qualify, but advances the directional leg.
                 self.ref=None; self.anchor=b; self.extreme=b; self.limit=None

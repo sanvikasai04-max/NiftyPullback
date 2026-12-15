@@ -200,6 +200,14 @@ def evaluate(raw, now, profile, history=None):
     result = adapter.decision(completed.iloc[:-1].copy(),
         {'datetime': latest, 'open': float(opening.open)}, previous, profile,
         adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS)
+    # Prefix replay can discover an exit in an earlier completed candle.
+    # Return all confirmed exits; the durable ledger suppresses repeats.
+    exits = result.pop('completed_exits', [])
+    keys = {event_key(result, e) for e in result['actions']}
+    recovered = [e for e in exits if event_key(result, e) not in keys]
+    result['actions'] = sorted(recovered + result['actions'],
+        key=lambda e: (e.get('exit_time') if e['action'] == 'EXIT' else e.get('entry_time', ''),
+                       0 if e['action'] == 'EXIT' else 1))
     result['confirmed_at'] = now.astimezone(IST).isoformat()
     result['source_latest'] = str(latest)
     result['delivery_mode'] = 'COMPLETED_ENTRY_CANDLE_DELAYED_CONFIRMATION'
@@ -239,21 +247,34 @@ def format_ist(value):
 
 
 def alert_text(result, event, send_started_at=None):
-    exit_line = ''
-    if event['action'] == 'EXIT':
-        exit_line = (f'Model exit: {event.get("exit_time", "-")} | Exit price: {event.get("exit_price", "-")}\n'
-                     f'Reason: {event.get("reason", "-")} | Net index points: {event.get("net", "-")}\n')
-    return (f'NIFTY PULLBACK {"ENTRY" if event["action"] == "BUY_OPTION" else "EXIT"} | {event["side"]}\n'
-            f'Setup: {event["setup"]} | {result["profile"]}\n'
-            f'Signal candle start: {result["as_of"][:10]} {event["signal_time"]}:00 IST\n'
-            f'Model entry: {event.get("entry_time", "-")} | Entry price: {event.get("entry", "-")}\n'
-            f'{exit_line}'
-            f'SL: {event.get("sl", "-")}\n'
-            f'Data file updated: {format_ist(result.get("source_updated_at"))}\n'
-            f'Data read: {format_ist(result.get("source_read_at"))}\n'
-            f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}\n'
-            f'Telegram send started: {format_ist(send_started_at)}\n'
-            'Delayed confirmation from completed candles. SHADOW signal; no broker order.')
+    exiting = event['action'] == 'EXIT'
+    entry = float(event['entry'])
+    sl = float(event['sl'])
+    side = event['side']
+    lines = [f'{"\U0001f534 EXIT" if exiting else "\u2705 ENTRY"} | NIFTY Pullback | SHADOW_INDEX',
+             'Mode  : SHADOW (index simulation; no broker orders)',
+             f'Setup : {event["setup"]} | {result["profile"]}',
+             f'Side  : {"BUY" if side == "CE" else "SELL"} | {side}',
+             f'NIFTY : {entry:.2f}', f'SL    : {sl:.2f}',
+             f'Risk  : {abs(entry-sl):.2f} pts',
+             f'Signal: {result["as_of"][:10]} {event["signal_time"]}:00 IST',
+             f'Model entry: {event.get("entry_time", "-")} IST']
+    if exiting:
+        price = float(event['exit_price'])
+        gross = (price-entry) * (1 if side == 'CE' else -1)
+        lines += [f'Reason: {event.get("reason", "-")}',
+                  f'NIFTY : {entry:.2f} \u2192 {price:.2f}',
+                  f'Exit  : {event.get("exit_time", "-")} IST (model candle)',
+                  f'Best move: {float(event["mfe"]):+.2f} NIFTY pts' if event.get('mfe') is not None else 'Best move: unavailable',
+                  f'NIFTY P/L: {gross:+.2f} gross | {float(event["net"]):+.2f} net pts']
+    lines += ['Option / Qty / OptFill: unavailable (index-only feed)',
+              'Order / Fill: none (shadow simulation)',
+              f'Data file updated: {format_ist(result.get("source_updated_at"))}',
+              f'Data read: {format_ist(result.get("source_read_at"))}',
+              f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}',
+              f'Telegram send started: {format_ist(send_started_at)}',
+              'Delayed completed-candle confirmation; no 15-second fill guarantee.']
+    return '\n'.join(lines)
 
 
 class TelegramAudit:
@@ -278,9 +299,9 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
             continue
         key = event_key(result, event)
         message = alert_text(result, event, datetime.now(IST).isoformat(timespec='seconds'))
-        if audit is not None:
-            audit.write('DRY_RUN_NOT_SENT' if dry_run else 'SIGNAL_DETECTED', key, message)
         if dry_run:
+            if audit is not None:
+                audit.write('DRY_RUN_NOT_SENT', key, message)
             logger.info('DRY_RUN signal=%s', json.dumps(event, default=adapter.encode))
             continue
         if not ledger.claim(key, event):
@@ -288,6 +309,8 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
                 audit.write('DUPLICATE_SUPPRESSED', key)
             logger.info('DUPLICATE_SUPPRESSED signal=%s %s', event['signal_time'], event['side'])
             continue
+        if audit is not None:
+            audit.write('SIGNAL_DETECTED', key, message)
         try:
             sender(message)
         except Exception:

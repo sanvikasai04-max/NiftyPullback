@@ -901,7 +901,8 @@ def apply_structural_sl(day,g,data,rows,options):
     """Modify only already-qualified CORE P1-P3, after all entry filters.
     Recompute the original checkpoint pullback extreme; no saved trade IDs.
     All mode also permits a tighter structural stop, as in the original test.
-    Support mode permits only wider stops with any one valid support.
+    First detected pullback per side may use full structural SL (65 total, +40 extra).
+    Other pullbacks retain the existing support and risk requirements.
     """
     mode=options.structural_sl
     if mode=='off':return rows
@@ -918,11 +919,12 @@ def apply_structural_sl(day,g,data,rows,options):
         sign=1 if r['side']=='CE' else -1
         old_sl=float(r['sl']); target=float(x['pullback_extreme'])
         old=sign*(r['entry']-old_sl); risk=sign*(r['entry']-target); extra=risk-old
-        if not (math.isfinite(target) and old>0 and 0<risk<=30+E and extra<=10+E
+        first = x["time"] == raw.loc[raw.side.eq(x["side"]), "time"].min()
+        if not (math.isfinite(target) and old>0 and 0<risk<=(65 if first else 30)+E and extra<=(40 if first else 10)+E
                 and abs(extra)>=E):
             out.append(r);continue
         fvg,ob,sweep=ssl_support_flags(data,r,target)
-        if mode=='support' and not (fvg or ob or sweep):
+        if mode=='support' and not (first or fvg or ob or sweep):
             out.append(r);continue
         out.append(dict(r,sl=target,risk_A=risk/r['A'],ssl_original_sl=old_sl,
                         ssl_original_risk=old,ssl_extra_risk=extra,
@@ -1180,7 +1182,7 @@ def execute_task(task):
 
 def summary(d,dates):
     def group(n):
-        periods=sorted({day[:n] for day in dates});q=d.assign(period=d.date.str[:n]).groupby('period').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum').reindex(periods,fill_value=0)
+        periods=sorted({day[:n] for day in dates});q=d.assign(period=d.date.str[:n]).groupby('period').agg(entries=('net','size'),wins=('net',lambda x:int((x>0).sum())),losses=('net',lambda x:int((x<0).sum())),net=('net','sum'),mfe=('mfe','sum')).reindex(periods,fill_value=0)
         return q
     return group(4),group(7),group(10)
 
@@ -1196,7 +1198,7 @@ def print_report(d,dates,entries=False):
             print('\nTRADES\n'+d[RESULT_COLUMNS+extra].to_string(index=False))
         if 'ssl_mode' in d.columns:print('Structural SL fills:',int(d.ssl_mode.notna().sum()),flush=True)
         if 'ssl6_switch' in d.columns:print('SSL6 overrides:',int(d.ssl6_switch.eq(True).sum()),flush=True)
-    print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={d.net.sum():.2f} INDEX POINTS',flush=True)
+    print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={d.net.sum():.2f} MFE={d.mfe.sum():.2f} INDEX POINTS',flush=True)
     print('Terminal only: no report files or cached results written.',flush=True)
 
 def main():
