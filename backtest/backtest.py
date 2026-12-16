@@ -995,6 +995,39 @@ def actual_local_bos(bars,side):
 
 
 # Chronological replay: original selected SMC modifications plus open-only prefix boundary.
+
+def opening_core_reversal_guard(data, signal_i, side):
+    """Opening CORE only; no interference with other setup families.
+    A 09:15 boundary wick break creates the initial structural direction.
+    An opposite CORE pullback needs a causal break of the intervening
+    structural recovery high/low, not a small internal pullback.
+    """
+    o,h,l,c,t,ix=data
+    first=None
+    for j in range(1,signal_i+1):
+        up=h[j]>h[0]+E; dn=l[j]<l[0]-E
+        if up or dn:
+            if up and dn:return True
+            first=(j,1 if up else -1);break
+    if first is None:return False
+    start,bias=first;wanted=1 if side=='CE' else -1
+    if wanted==bias:return True
+    # Only veto opposite CORE entries when opening breakout has not
+    # yet produced a confirmed opposing break of the recovery structure.
+    if bias==-1:
+        running=l[start];last_low=start
+        for j in range(start+1,signal_i+1):
+            if l[j]<running-E:running=l[j];last_low=j
+        if last_low==start:return False
+        protected=max(h[start:last_low+1])
+        return any(c[j]>protected+E for j in range(last_low+1,signal_i+1))
+    running=h[start];last_high=start
+    for j in range(start+1,signal_i+1):
+        if h[j]>running+E:running=h[j];last_high=j
+    if last_high==start:return False
+    protected=min(l[start:last_high+1])
+    return any(c[j]<protected-E for j in range(last_high+1,signal_i+1))
+
 def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
  early_ifvg_used=False;failed_episode=None;range_locked=False
@@ -1032,6 +1065,8 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
   for r in by.get(i,[]):
    p=active
    allowed=r['qualified']
+   if allowed and r['setup']=='CORE' and not out and active is None and r['side']=='CE':
+    allowed=opening_core_reversal_guard(data,ix[r['signal_time']],r['side'])
    if r['setup']=='SMC_NEW_FVG' and (not out or out[-1]['side']==r['side'] or i-ix[out[-1]['exit_time']]>30):allowed=False
    if mode=='previous' and (r['pullback']>3 or r['setup'] in ('REVERSAL_PULLBACK_RELEASE',) or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
