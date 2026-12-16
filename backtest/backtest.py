@@ -11,10 +11,19 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(Path(__file__).resolve().parent/'_engine'))
 import latest_engine as le
+# Existing archived structural range gate (already bundled in _engine).
+from pullback_engine import Bar, LocalSwings
+from post_failure_gate import Failure, gate as failed_range_gate
+from contextlib import contextmanager
+import sequence as _pb_seq
+import pending_test as _pb_pending
+import pullback_engine as _pb_engine
+import ownership as _pb_ownership
+_PB_E = _pb_engine.E
 E=1e-6
 
 # Post-SMC56 experimental rules. Enabled by default for SMC56.
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 @dataclass(frozen=True)
 class StrategyOptions:
@@ -25,12 +34,33 @@ class StrategyOptions:
     # Internal research options; the normal SMC56 profile enables both below.
     structural_sl: str = "off"  # off | all | support
     enable_ssl6: bool = False
+    enable_core_failure_protection: bool = False
+    max_core_pullbacks: int = 0  # 0 = no additional cap
+    enable_open_price_pullback_1: bool = False
+    enable_open_price_pullback_2: bool = False
+    enable_reversal_near_sl: bool = False
+    enable_f1: bool = False
+    enable_f2: bool = False
 
 # Preserve the four original enabled options; add support-only Structural SL + SSL6.
 DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
-                                  structural_sl="support", enable_ssl6=True)
+                                  structural_sl="support", enable_ssl6=True,
+                                  enable_core_failure_protection=False, max_core_pullbacks=3,
+                                  enable_open_price_pullback_1=True, enable_open_price_pullback_2=True,
+                                  enable_reversal_near_sl=True,
+                                  enable_f1=True, enable_f2=True)
 CORE_OPTIONS = StrategyOptions()
 EARLY_IFVG_SETUP = 'SMC_NEW_EARLY_IFVG'
+OPEN_PRICE_PULLBACK_1 = 'open_price_pullback_1'
+OPEN_PRICE_PULLBACK_2 = 'open_price_pullback_2'
+OPEN_PRICE_SETUPS = {1: OPEN_PRICE_PULLBACK_1, 2: OPEN_PRICE_PULLBACK_2}
+REVERSAL_NEAR_SL_MAX_ORIGINAL_RISK = 12.0
+REVERSAL_NEAR_SL_MAX_EXTRA = 3.0
+
+
+def setup_family(row):
+    # Separate public setup names; retain the tested CORE exit-policy family.
+    return row.get('setup_family', row['setup'])
 
 def qualifying_directional_fvg_edge(data, i, side):
     o,h,l,c,t,ix=data
@@ -268,7 +298,7 @@ Q9=[('CORE',[('protected8','>=',1),('age8','<=',30),('retrace8','>=',.79),('room
 # Source: smc_rules.py :: Base
 class Base(le.ProtectedPosition):
  def __init__(self,r,k,mode):
-  super().__init__(r,k,mode);self.lock=le.LOCK_CONFIG if le.scopeok(r,le.LOCK_SCOPE) else None
+  super().__init__(r,k,mode);self.lock=le.LOCK_CONFIG if le.scopeok(dict(r,setup=setup_family(r)),le.LOCK_SCOPE) else None
  def close_bar(self,o,h,l,c,i):
   super().close_bar(o,h,l,c,i)
   if self.pending or self.lock is None:return
@@ -557,7 +587,7 @@ def make_cls(cfg,pdhl):
   def __init__(self,r,k,m):super().__init__(r,k,m);self.smc_targets=None;self.smc_rejected={}
   def close_bar(self,o,h,l,c,i):
    super().close_bar(o,h,l,c,i)
-   if self.pending or (scope!='ALL' and scope!=self.r['setup'] and not(scope=='REVERSAL' and self.r['setup'] in ('REVERSAL_PULLBACK_RELEASE','CISD_RECLAIM','STRUCTURE_REVERSAL')) and not(scope=='SWEEP' and self.r['setup'].startswith('SWEEP_'))):return
+   if self.pending or (scope!='ALL' and scope!=setup_family(self.r) and not(scope=='REVERSAL' and self.r['setup'] in ('REVERSAL_PULLBACK_RELEASE','CISD_RECLAIM','STRUCTURE_REVERSAL')) and not(scope=='SWEEP' and self.r['setup'].startswith('SWEEP_'))):return
    s=self.s;O=s*o;C=s*c;H=h if s==1 else -l;L=l if s==1 else -h;k=self.k;e=s*self.entry;A=max(E,self.r['A']);gain=C[i]-e
    if self.smc_targets is None:
     level=None
@@ -954,18 +984,36 @@ def ssl6_can_switch(active,r,data,i,options):
     return bool(np.any(s*(adv[active.k:i]-old)<=E))
 
 
+# CORE failure protection: reuse the existing causal range state machine.
+# Only actual losing CORE SL exits activate this additional gate. All qualified
+# entry families must obey it if enabled. The extra lock is OFF by default.
+def actual_local_bos(bars,side):
+    sw=LocalSwings(bars[0]);s=1 if side=='CE' else -1
+    for b in bars[1:]:sw.step(b)
+    piv=[x for x in sw.pivots if x[0]==s and x[1]<bars[-1].t]
+    return bool(piv and s*(bars[-1].c-piv[-1][2])>E)
+
+
 # Chronological replay: original selected SMC modifications plus open-only prefix boundary.
 def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
  early_ifvg_used=False;failed_episode=None;range_locked=False
+ actual_failure=None;actual_failure_index=-1;actual_rows=[]
+ actual_bars=[Bar(tt,oo,hh,ll,cc) for tt,oo,hh,ll,cc in zip(t,o,h,l,c)] if options.enable_core_failure_protection else []
  for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
  def finish(i,px,reason):
-  nonlocal active,locked,failed_episode
+  nonlocal active,locked,failed_episode,actual_failure,actual_failure_index
   tr=active.finish(t[i],px,reason)
   if 'ssl_original_sl' in active.r:
    tr.update({k:v for k,v in active.r.items() if k.startswith('ssl_')})
+  if active.r['setup'] in OPEN_PRICE_SETUPS.values():
+   tr.update({k:active.r[k] for k in ('open_price_reference','open_price_breakout','open_price_candle_count')})
   if getattr(active,'ssl6_exit',False):tr['ssl6_switch']=True
   out.append(tr)
+  if options.enable_core_failure_protection and reason=='SL' and tr['net']<0 and setup_family(active.r)=='CORE':
+   # Match the tested gate: freeze from the failed trade's signal candle.
+   actual_failure=Failure(active.r['signal_time'],t[i],'BUY' if active.s==1 else 'SELL')
+   actual_failure_index=i;actual_rows.clear()
   if options.enable_episode_lock and reason=='SL' and tr['net']<0 and active.r['setup']=='REVERSAL_PULLBACK_RELEASE' and failed_episode is None:
    failed_episode=build_failed_episode(data,piv,active,i,i-1)
   locked|=tr['net']>=150;active=None
@@ -989,6 +1037,16 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
    if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited_reversal' and r['setup'].startswith('SWEEP_'):allowed=False
    rejection=None
+   if allowed and options.enable_core_failure_protection and actual_failure is not None:
+    if i<=actual_failure_index:allowed=False;rejection='ACTUAL_FAILED_RANGE'
+    else:
+     # Use completed candles only. Retain qualified candidate history to
+     # reconstruct BUILD/LOCKED/WAIT_PULLBACK transitions exactly as tested.
+     ar=dict(time=r['signal_time'],side='BUY' if r['side']=='CE' else 'SELL',reference=r['reference'],decision='STRUCTURE_PASS',entry_decision='STRUCTURE_PASS',local_bos=actual_local_bos(actual_bars[:i],r['side']))
+     actual_rows.append(ar)
+     aa,_=failed_range_gate(actual_bars[:i],[x for x in actual_rows if x['time']>actual_failure.failure_time],actual_failure)
+     if not aa or aa[-1]['reentry_decision']!='STRUCTURE_PASS':allowed=False;rejection='ACTUAL_FAILED_RANGE'
+     elif aa[-1]['range_state']=='OFF':actual_failure=None
    if allowed and options.enable_episode_lock and failed_episode is not None:
     if r['setup']=='REVERSAL_PULLBACK_RELEASE' and r['side']==failed_episode['side'] and active is None and not locked:range_locked=True
     if range_locked:allowed=False;rejection='STRUCTURAL_EPISODE_LOCK'
@@ -1052,8 +1110,212 @@ def image_features(r,d):
         if pp and L[q]<L[pp[-1]] and Z[q]>L[pp[-1]]:f['sweep_delay']=j-q
     return f
 
+class _OpenRef:
+ def __init__(self,s,options):self.s=s;self.options=options;self.clear()
+ def clear(self):self.a=self.q=self.ext=self.ext_t=None;self.age=0
+ def step(self,b,st):
+  s=self.s;o,h,l,c=b.transform(s);direction=c>o+_PB_E;opposite=c<o-_PB_E
+  # Existing directional map is the trend gate; no extra EMA thresholds.
+  if st.direction not in (0,s) or (st.protected is not None and s*(b.c-st.protected)<-_PB_E):self.clear();return None
+  if self.a is None:
+   if direction:self.a=b
+   return None
+  self.age+=1;ao,ah,al,ac=self.a.transform(s)
+  def reset():
+   self.clear();self.a=b if direction else None
+  if c<al-_PB_E:reset();return None
+  if self.q is None:
+   if self.age!=1 or not (l<=ao+_PB_E and ((self.options.enable_open_price_pullback_1 and opposite) or (self.options.enable_open_price_pullback_2 and direction))):reset();return None
+   self.q=b;self.ext=l;self.ext_t=b.t
+  # C2 can be the confirmation itself. C3/C4 use the original C1.
+  body=c-o;span=h-l;clean=direction and span>_PB_E and body/span>=.60-_PB_E and (h-c)/span<=.25+_PB_E and body<=30+_PB_E
+  if c>ah+_PB_E and clean:
+   a=self.a;q=self.q;ext=self.ext;et=self.ext_t;age=self.age;reset()
+   return dict(time=b.t,side='BUY' if s==1 else 'SELL',reference=q.t,ref_high=q.h,ref_low=q.l,breakout=s*ah,breakout_source=a.t,close=b.c,body=round(body,2),body_pct=round(100*body/span,2),anchor=a.t,structure_reference=q.t,pullback_extreme=s*ext,pullback_extreme_time=et,body_ok=True,pb_open=1 if q.transform(s)[3]<q.transform(s)[0]-_PB_E else 2,pb_deep=ext<=al+_PB_E,pb_length=age+1)
+  if self.age>=3:reset();return None
+  if l<self.ext-_PB_E:self.ext=l;self.ext_t=b.t
+  return None
+
+
+def _open_structure_step(self,b,cands):
+    self.local.step(b);sw=self.tracker;sw.step(b);old=self.direction;broken=False;opening=False
+    hs=sw.levels(1);ls=sw.levels(-1)
+    if not self.init_dir and (b.c>self.open.h+_PB_E or b.c<self.open.l-_PB_E):
+        self.init_dir=self.direction=1 if b.c>self.open.h else -1
+        initial=ls if self.direction==1 else hs
+        self.protected_t,self.protected,_=initial[-1] if initial else (self.open.t,self.open.l if self.direction==1 else self.open.h,b.t)
+        self.peak=b.h if self.direction==1 else b.l;opening=True
+    if self.direction and self.protected is not None and self.direction*(b.c-self.protected)<-_PB_E:
+        self.direction=0;self.pending=None;self.last_break=b.t;broken=True;self.peak=None
+    # Opening anchor is provisional. A complete post-opening opposite
+    # swing ladder plus a close through its latest trend swing supersedes it.
+    opening_shift=False
+    if self.direction and self.protected_t==self.open.t and not opening:
+        s=-self.direction
+        trend=[x for x in (hs if s==1 else ls) if x[0]>self.open.t]
+        pull=[x for x in (ls if s==1 else hs) if x[0]>self.open.t]
+        if (len(trend)>=2 and len(pull)>=2 and s*(trend[-1][1]-trend[-2][1])>_PB_E
+                and s*(pull[-1][1]-pull[-2][1])>_PB_E and pull[-1][0]>trend[-1][0]
+                and s*(b.c-trend[-1][1])>_PB_E):
+            self.direction=s; self.protected_t,self.protected,_=pull[-1]
+            self.peak=b.h if s==1 else b.l; self.first=False
+            self.last_break=b.t; opening_shift=True
+    out=[]
+    for a in cands:
+        s=1 if a['side']=='BUY' else -1
+        trend=hs if s==1 else ls; pull=ls if s==1 else hs
+        p=a['pullback_extreme']; v=b.h if s==1 else b.l
+        # The current pullback extreme must be above/below the last confirmed
+        # opposing pivot. If that pivot is part of THIS pullback, compare with
+        # its predecessor instead. This avoids comparing a swing with itself.
+        prior=[x for x in pull if x[0]<a['structure_reference']]
+        anchor=prior[-1] if prior else None
+        progressive=anchor is not None and s*(p-anchor[1])>_PB_E
+        # A new directional structure requires break of the last completed
+        # impulse swing, not just the entry-reference candle.
+        bos=bool(trend and s*(b.c-trend[-1][1])>_PB_E)
+        swing_pair=bool(len(pull)>=2 and s*(pull[-1][1]-pull[-2][1])>_PB_E and len(trend)>=2 and s*(trend[-1][1]-trend[-2][1])>_PB_E)
+        ev=self.local.evidence(a,b)
+        a.update(ev)
+        reason='STRUCTURE_UNESTABLISHED'
+        early_local=False
+        if opening:reason='OPENING_REVERSAL'
+        elif opening_shift:reason='OPENING_STRUCTURE_SHIFT'
+        elif self.direction==s:
+            if self.first and self.init_dir==s:
+                if not (self.protected is not None and s*(p-self.protected)>_PB_E):reason='INITIAL_IMPULSE_NO_CONFIRMED_PULLBACK'
+                elif s*(b.c-(self.open.h if s==1 else self.open.l))<=_PB_E:reason='FIRST_PULLBACK_INSIDE_OPENING'
+                elif trend:reason='STRUCTURE_PASS'
+                elif ev['local_bos'] and not ev['opposing_ladder'] and not ev['overlapping_swings'] and ev['local_impulse_time'] < a['structure_reference'] and ev['local_impulse_time'] > self.open.t:
+                    # The local impulse is confirmed before the reference. A close
+                    # beyond it qualifies the first continuation, without promoting
+                    # a smaller swing into the opening primary structure.
+                    # Require full adverse-side extreme penetration of the directional anchor.
+                    ref=next(x for x in self.local.bars if x.t==a['structure_reference'])
+                    anchor_bar=next(x for x in self.local.bars if x.t==a['anchor'])
+                    if (a.get('pb_open',0) and ref.transform(s)[2]<=anchor_bar.transform(s)[0]+_PB_E) or ref.transform(s)[2]<anchor_bar.transform(s)[2]-_PB_E:
+                        early_local=True;reason='STRUCTURE_PASS'
+                    else:reason='EARLY_PULLBACK_INSIDE_ANCHOR' 
+                else:reason='INITIAL_IMPULSE_NO_CONFIRMED_PULLBACK'
+            else:reason='OPPOSING_LOCAL_LADDER' if ev['opposing_ladder'] else 'STRUCTURE_PASS'
+        elif self.direction==-s:reason='OPPOSITE_STRUCTURE_ACTIVE'
+        elif broken:reason='STRUCTURE_BREAK_THIS_BAR'
+        elif progressive and (bos or swing_pair or (ev['local_bos'] and ev['local_progress'])):
+            if ev['overlapping_swings'] and not ev['local_bos'] and not (swing_pair and ev['local_touch']):
+                reason='OVERLAPPING_STRUCTURE_NO_PROGRESS'
+            else:
+                self.direction=s;self.protected=p;self.protected_t=a['pullback_extreme_time'];self.peak=v;reason='STRUCTURE_PASS'
+        if reason=='STRUCTURE_PASS' and self.direction==s and not early_local:
+            # Do not trail to an internal pivot on a mere reference break.
+            # Promote only once the new impulse exceeds the stored major extreme.
+            if self.first or self.peak is None or s*(v-self.peak)>_PB_E:
+                if self.protected is None or s*(p-self.protected)>_PB_E:
+                    self.protected=p;self.protected_t=a['pullback_extreme_time']
+                self.peak=v
+            self.first=False
+        a.update(qualification='EARLY_LOCAL_CONTINUATION' if early_local else reason,local_protected=p if early_local else None,local_protected_time=a['pullback_extreme_time'] if early_local else '',structure=reason,direction_before=old,direction_after=self.direction,protected=self.protected,protected_time=self.protected_t,prior_swing_time=anchor[0] if anchor else '',prior_swing_level=anchor[1] if anchor else None,progressive=progressive,break_prior_impulse=bos,local_swing_pair=swing_pair,day_open=self.open.o,signed_extension=round(s*(b.c-self.open.o),2))
+        a['decision']=reason if a['body_ok'] else 'BODY_CAP_FAIL'
+        out.append(a)
+    if self.direction:
+        s=self.direction; v=b.h if s==1 else b.l
+        # When a completed impulse is exceeded, a previously confirmed pullback
+        # swing can become protected. Never loosen the prior protection.
+        trend=hs if s==1 else ls; pull=ls if s==1 else hs
+        if trend and pull and pull[-1][0]>trend[-1][0] and s*(v-trend[-1][1])>_PB_E and not self.first:
+            t,p,_=pull[-1]
+            if self.protected is None or s*(p-self.protected)>_PB_E:
+                self.protected=p;self.protected_t=t
+        if self.peak is None or s*(v-self.peak)>_PB_E:self.peak=v
+    self.last_bar=b
+    return out
+
+
+def _open_probes(bars,options):
+ lanes=[_pb_pending.Lane(1,bars[0]),_pb_pending.Lane(-1,bars[0])];st=_pb_engine.Structure(bars[0]);opens={s:_OpenRef(s,options) for s in (1,-1)};pending={};rows=[];events=[]
+ for b in bars[1:]:
+  candidates=[];proposed=[];new={}
+  for lane in lanes:
+   s=lane.s;o,h,l,c=b.transform(s);side='BUY' if s==1 else 'SELL'
+   if s in pending:
+    a=dict(pending[s]);body=c-o;span=h-l
+    if span>_PB_E and 0<body<=25+_PB_E and body/span>=.60-_PB_E and (h-c)/span<=.25+_PB_E and c>s*a['breakout']+_PB_E:
+     a.update(time=b.t,close=b.c,body=round(body,2),body_pct=round(100*body/span,2),body_ok=True);proposed.append(a)
+   # Snapshot original pullback before the archived lane consumes the unclean break.
+   snap=None
+   if lane.ref is not None:
+    snap=dict(side=side,reference=lane.ref.t,ref_high=lane.ref.h,ref_low=lane.ref.l,breakout=s*h,breakout_source=b.t,anchor=lane.anchor.t,structure_reference=lane.structure_ref or lane.ref.t,pullback_extreme=s*lane.pull_ext,pullback_extreme_time=lane.pull_ext_t)
+   a,es=lane.step(b)
+   p=opens[s].step(b,st)
+   if a:candidates.append(a)
+   elif p:
+    candidates.append(p);events.append(dict(time=b.t,side=side,event='BREAK',reference=p['reference']))
+   for ev,ref in es:
+    events.append(dict(time=b.t,side=side,event=ev,reference=ref))
+    if ev=='UNCLEAN_BREAK' and snap is not None:new[s]=snap
+  normal=st.step(b,candidates);rows.extend(normal);normal_sides={r['side'] for r in normal}
+  for a in proposed:
+   if a['side'] in normal_sides:continue
+   s=1 if a['side']=='BUY' else -1;ev=st.local.evidence(a,b);a.update(ev);a.update(signed_extension=round(s*(b.c-bars[0].o),2),decision='PENDING_PROBE',entry_decision='PENDING_PROBE',structure='PENDING_PROBE',direction_after=st.direction,qualification='PENDING_PROBE');rows.append(a)
+  pending=new
+ return rows,events
+
+
+def _open_raw_audit(bars):
+ rows,events=_pb_seq.probes(bars);base=_pb_seq.apply_location(rows,210)
+ a0,_=_pb_seq.range_gate(bars,base,structural_release=True,lane_events=events)
+ first=next((a for a in a0 if a['price_range_decision']=='STRUCTURE_PASS' and not a.get('pb_open',0)),None)
+ ix={b.t:i for i,b in enumerate(bars)};failure=None
+ if first:
+  i=ix[first['time']];s=1 if first['side']=='BUY' else -1;sl=_pb_seq.stop(bars,i,s)
+  h=next((b for b in bars[i+1:] if _pb_seq.hit(b,sl,s)),None)
+  if h:failure=Failure(first['time'],h.t,first['side'])
+ z,fe=failed_range_gate(bars,base,failure) if failure else ([dict(a,reentry_decision=a['entry_decision'],range_state='OFF',range_low=None,range_high=None,range_low_time='',range_high_time='',range_break_time='') for a in base],[])
+ out,pe=_pb_seq.range_gate(bars,z,structural_release=True,lane_events=events)
+ return out,fe,pe
+
+
+@contextmanager
+def _open_scanner(options):
+    """Scope the experimental scanner to a single synchronous candidate pass.
+    Existing CLI workers are separate processes; do not use concurrent threads.
+    Restore the original engine even if a scan raises an exception.
+    """
+    if not (options.enable_open_price_pullback_1 or options.enable_open_price_pullback_2):
+        yield
+        return
+    old_step=_pb_engine.Structure.step
+    old_probes=_pb_seq.probes
+    old_raw=_pb_seq.raw_audit
+    old_own_raw=_pb_ownership.raw_audit
+    try:
+        _pb_engine.Structure.step=_open_structure_step
+        _pb_seq.probes=lambda bars:_open_probes(bars,options)
+        _pb_seq.raw_audit=_open_raw_audit
+        _pb_ownership.raw_audit=_open_raw_audit
+        yield
+    finally:
+        _pb_engine.Structure.step=old_step
+        _pb_seq.probes=old_probes
+        _pb_seq.raw_audit=old_raw
+        _pb_ownership.raw_audit=old_own_raw
+
+
 def core_candidates(day,g,options=DEFAULT_OPTIONS):
     d,rows,_,_=le.eng.candidates(day,g,enable_mss_delay=options.enable_mss_delay)
+    if options.enable_open_price_pullback_1 or options.enable_open_price_pullback_2:
+        raw=le.eng.se.checkpoint.frame(le.eng.se.session(g),day)
+        lookup={(x['time'],'CE' if x['side']=='BUY' else 'PE'):x for x in raw.to_dict('records')}
+        for r in rows:
+            x=lookup.get((r['signal_time'],r['side']),{})
+            if pd.notna(x.get('pb_open')) and r['setup']=='CORE':
+                r.update(pb_open=int(x['pb_open']),pb_anchor=x['anchor'],
+                         pb_breakout=x['breakout'],pb_length=int(x['pb_length']))
+    # Use the original scanner's structural pullback number, not fill count.
+    # Apply before the existing downstream qualification filters.
+    if options.max_core_pullbacks>0:
+        for r in rows:
+            if r['setup']=='CORE' and r['pullback']>options.max_core_pullbacks:
+                r['qualified']=False;r['pb_cap_block']=True
     accepted=[]
     for r in le.prepare(d,rows):
         f=le.next_features(r,d) if r['qualified'] else {}
@@ -1066,7 +1328,100 @@ def reject(r,why,remove=False):
     r['qualified']=False
     return not remove
 
+def merge_open_price_candidates(data, original_rows, experimental_rows):
+    """R12_3: preserve original CORE stream; admit only new qualified shallow
+    C4 confirmations with a five-bar close break. Original signals have priority.
+    """
+    o,h,l,c,t,ix=data
+    seen={(r['signal_time'],r['side']) for r in original_rows if r['qualified']}
+    extra=[]
+    for r in experimental_rows:
+        key=(r['signal_time'],r['side'])
+        if not (r['qualified'] and r.get('pb_open')) or key in seen:continue
+        i=ix[r['signal_time']];a=ix[r['pb_anchor']];j=a+1
+        s=1 if r['side']=='CE' else -1
+        H=h if s==1 else -l;L=l if s==1 else -h;C=s*c
+        if not L[j]>L[a]+E:continue
+        if not C[i]>max(H[max(0,i-5):i])+E:continue
+        if r['pb_length']!=4:continue
+        row=dict(r,setup=OPEN_PRICE_SETUPS[int(r['pb_open'])],setup_family='CORE',
+                 open_price_reference=r['pb_anchor'],open_price_breakout=r['pb_breakout'],
+                 open_price_candle_count=r['pb_length'])
+        for k in ('pb_open','pb_anchor','pb_breakout','pb_length'):row.pop(k,None)
+        extra.append(row);seen.add(key)
+    return sorted(original_rows+extra,key=lambda r:(r['entry_time'],PRI.get(setup_family(r),0),r['side']))
+
+
+def apply_reversal_near_sl(data,rows,options):
+    """R12_3: only qualified reversal pullbacks with original risk <=12.
+    Widen to the known reference-to-confirmation extreme by at most 3 points.
+    """
+    if not options.enable_reversal_near_sl:return rows
+    o,h,l,c,t,ix=data;out=[]
+    for r in rows:
+        if r['qualified'] and r['setup']=='REVERSAL_PULLBACK_RELEASE':
+            i=ix[r['signal_time']];j=ix.get(r['reference']);s=1 if r['side']=='CE' else -1
+            if j is not None and j<=i:
+                target=min(l[j:i+1]) if s==1 else max(h[j:i+1])
+                old=s*(r['entry']-r['sl']);risk=s*(r['entry']-target)
+                if (0<old<risk<=30+E and old<=REVERSAL_NEAR_SL_MAX_ORIGINAL_RISK+E
+                        and risk-old<=REVERSAL_NEAR_SL_MAX_EXTRA+E):
+                    r=dict(r,sl=target,risk_A=risk/r['A'],ssl_original_sl=r['sl'],
+                           ssl_original_risk=old,ssl_extra_risk=risk-old,ssl_mode='reversal_near')
+        out.append(r)
+    return out
+
+
+# F1/F2: exact four-year research predicates. CORE only; OPEN and SMC
+# families retain their original qualification. All features are causal.
+def _opposing_impulse_f1(r,d,body=.6,exempt=True):
+ if not r['qualified'] or r['setup']!='CORE':return False
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];ref=ix[r['reference']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;C=s*c;O=s*o;A=max(.001,np.mean((h-l)[max(0,i-10):i]))
+ for j in reversed(range(4,i,5)):
+  if j>=ref or i-j>15:continue
+  oo=O[j-4];cc=C[j];hh=max(H[j-4:j+1]);ll=min(L[j-4:j+1]);
+  if cc>=oo or max(C[j+1:i+1])>=oo or C[i]<cc:continue
+  return (oo-cc)/(hh-ll)>=body and (oo-C[i])/A<=.5 and (not exempt or not r.get('external',{}).get('ifvg_favour10',0))
+ return False
+
+def extreme_consolidation_f2(r,d):
+ if not r['qualified'] or r['setup']!='CORE':return False
+ o,h,l,c,t,ix=d;i=ix[r['signal_time']];s=1 if r['side']=='CE' else -1;H=h if s==1 else -l;L=l if s==1 else -h;C=s*c;A=max(.001,np.mean((h-l)[max(0,i-10):i]));b=[(max(H[j-4:j+1]),min(L[j-4:j+1])) for j in range(4,i+1,5)]
+ if len(b)<6:return False
+ bh,bl=np.array(b[-6:]).T;aa=np.mean(bh-bl);hi=max(bh);lo=min(bl);overlap=np.mean(np.maximum(0,np.minimum(bh[1:],bh[:-1])-np.maximum(bl[1:],bl[:-1]))/np.maximum(.001,np.minimum(bh[1:]-bl[1:],bh[:-1]-bl[:-1])))
+ return (hi-lo)/aa<=1.5 and 0<=(hi-C[i])/A<=1 and overlap>=.7
+
+def weak_pullback_f1(row,data):
+    # F1eff is the validated variant, not the broader original F1.
+    return _opposing_impulse_f1(row,data,.6,False) and row.get('lock_features',{}).get('efficiency10',np.inf)<=.5
+
+
+def apply_f1_f2(data,rows,options=DEFAULT_OPTIONS):
+    """Final candidate veto, after all original qualification and SL preparation."""
+    if not (options.enable_f1 or options.enable_f2):return rows
+    out=[]
+    for row in rows:
+        reasons=[]
+        if options.enable_f1 and weak_pullback_f1(row,data):reasons.append('F1_WEAK_OPPOSING_5M_IMPULSE')
+        if options.enable_f2 and extreme_consolidation_f2(row,data):reasons.append('F2_EXTREME_5M_CONSOLIDATION')
+        out.append(dict(row,qualified=False,research_rejection='+'.join(reasons)) if reasons else row)
+    return out
+
+
 def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS):
+    # Separate passes: rejected OPEN candidates cannot change original CORE.
+    original_options=replace(options,enable_open_price_pullback_1=False,
+                             enable_open_price_pullback_2=False)
+    d,rows=_prepare_candidates(day,g,previous,profile,original_options)
+    if options.enable_open_price_pullback_1 or options.enable_open_price_pullback_2:
+        with _open_scanner(options):
+            _,experimental_rows=_prepare_candidates(day,g,previous,profile,options)
+        rows=merge_open_price_candidates(d,rows,experimental_rows)
+    rows=apply_reversal_near_sl(d,rows,options)
+    return d,apply_f1_f2(d,rows,options)
+
+
+def _prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS):
     # previous=(PDH,PDL,PDC); None if continuity unavailable.
     p=previous[:2] if previous else None
     d,rows=core_candidates(day,g,options)
@@ -1194,7 +1549,7 @@ def print_report(d,dates,entries=False):
     if not d.empty:
         print('\nSETUP\n'+d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum').to_string(float_format=lambda x:f'{x:.2f}'))
         if entries:
-            extra=[k for k in ('ssl_mode','ssl_original_sl','ssl_extra_risk','ssl_fvg','ssl_ob','ssl_sweep','ssl6_switch') if k in d.columns]
+            extra=[k for k in ('ssl_mode','ssl_original_sl','ssl_extra_risk','ssl_fvg','ssl_ob','ssl_sweep','ssl6_switch','open_price_reference','open_price_breakout','open_price_candle_count') if k in d.columns]
             print('\nTRADES\n'+d[RESULT_COLUMNS+extra].to_string(index=False))
         if 'ssl_mode' in d.columns:print('Structural SL fills:',int(d.ssl_mode.notna().sum()),flush=True)
         if 'ssl6_switch' in d.columns:print('SSL6 overrides:',int(d.ssl6_switch.eq(True).sum()),flush=True)

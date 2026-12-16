@@ -69,6 +69,54 @@ class MonitorTests(unittest.TestCase):
             monitor.evaluate(changed, self.now, 'SMC56')
             self.assertEqual(engine.call_count, 2)
 
+    def test_completed_exit_is_recovered_and_deduplicated(self):
+        event = {'action':'EXIT','signal_time':'09:20','entry_time':'09:21',
+                 'exit_time':'09:26','side':'PE','setup':'CORE','entry':100.,
+                 'sl':110.,'exit_price':90.,'net':8.,'mfe':12.}
+        response = {'profile':'SMC56','as_of':'2026-12-11 09:27:00',
+                    'actions':[], 'completed_exits':[event]}
+        with patch.object(monitor.adapter,'decision',return_value=response):
+            result = monitor.evaluate(self.raw,self.now,'SMC56')
+        self.assertEqual(result['actions'],[event])
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = monitor.AlertLedger(Path(folder)/'state.sqlite3')
+            sent = []
+            logger = logging.getLogger('exit_recovery')
+            monitor.deliver(result,ledger,sent.append,logger)
+            ledger.db.close()
+            ledger = monitor.AlertLedger(Path(folder)/'state.sqlite3')
+            monitor.deliver(result,ledger,sent.append,logger)
+            ledger.db.close()
+        self.assertEqual(len(sent),1)
+        self.assertIn('+10.00 gross | +8.00 net pts',sent[0])
+        self.assertIn('+12.00 NIFTY pts',sent[0])
+
+    def test_recovered_exit_precedes_same_minute_entry(self):
+        entry = {'action':'BUY_OPTION','signal_time':'09:26','entry_time':'09:27',
+                 'side':'CE','setup':'CORE','entry':100.,'sl':90.}
+        exit_event = dict(entry,action='EXIT',side='PE',signal_time='09:20',
+                          entry_time='09:21',exit_time='09:27',exit_price=110.,net=-12.)
+        response = {'profile':'SMC56','as_of':'2026-12-11 09:27:00',
+                    'actions':[entry], 'completed_exits':[exit_event]}
+        with patch.object(monitor.adapter,'decision',return_value=response):
+            result = monitor.evaluate(self.raw,self.now,'SMC56')
+        self.assertEqual(result['actions'],[exit_event,entry])
+
+    def test_entry_risk_and_directional_exit_pnl(self):
+        result = {'profile':'SMC56','as_of':'2026-12-14 11:00:00',
+                  'confirmed_at':self.now.isoformat()}
+        event = {'action':'BUY_OPTION','signal_time':'10:53','entry_time':'10:54',
+                 'side':'PE','setup':'SMC_NEW_DOUBLE','entry':25881.95,'sl':25893.25}
+        message = monitor.alert_text(result,event)
+        self.assertIn('Risk  : 11.30 pts',message)
+        self.assertIn('SELL | PE',message)
+        self.assertIn('SHADOW_INDEX',message)
+        self.assertNotIn('PAPER_FILLED',message)
+        event.update(action='EXIT',exit_time='10:59',exit_price=25893.25,net=-13.30)
+        self.assertIn('-11.30 gross | -13.30 net pts',monitor.alert_text(result,event))
+        event.update(side='CE',entry=100.,sl=90.,exit_price=120.,net=18.)
+        self.assertIn('+20.00 gross | +18.00 net pts',monitor.alert_text(result,event))
+
     def test_stale_and_missing_live_candles_are_blocked(self):
         with self.assertRaisesRegex(monitor.FeedError, 'Stale'):
             monitor.evaluate(self.raw[self.raw.datetime < '2026-12-11 09:27'], self.now, 'SMC56')
@@ -197,6 +245,7 @@ class MonitorTests(unittest.TestCase):
             self.assertIn('[2026-12-14 09:28:07 IST]',text)
             self.assertIn('TELEGRAM_SENT',text)
             self.assertIn('DUPLICATE_SUPPRESSED',text)
+            self.assertEqual(text.count('] SIGNAL_DETECTED |'),1)
             other=dict(result,actions=[dict(result['actions'][0],signal_time='09:30')])
             def fails(_):
                 raise TimeoutError('sensitive-network-value')
@@ -226,10 +275,10 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(len(sent),3)
             self.assertIn('MONITOR STARTED',sent[0])
             self.assertIn('entries and exits',sent[0])
-            self.assertIn('PULLBACK ENTRY',sent[1])
-            self.assertIn('PULLBACK EXIT',sent[2])
-            self.assertIn('Entry price: 100.0',sent[2])
-            self.assertIn('Exit price: 120.0',sent[2])
+            self.assertIn('ENTRY | NIFTY Pullback',sent[1])
+            self.assertIn('EXIT | NIFTY Pullback',sent[2])
+            self.assertIn('NIFTY : 100.00',sent[2])
+            self.assertIn('100.00 \u2192 120.00',sent[2])
             self.assertIn('Reason: TEST_EXIT',sent[2])
             text=''.join(p.read_text(encoding='utf-8') for p in (Path(folder)/'logs').glob('telegram_*.txt'))
             for message in sent:
