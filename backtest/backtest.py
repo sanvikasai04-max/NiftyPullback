@@ -299,7 +299,12 @@ Q9=[('CORE',[('protected8','>=',1),('age8','<=',30),('retrace8','>=',.79),('room
 class Base(le.ProtectedPosition):
  def __init__(self,r,k,mode):
   super().__init__(r,k,mode);self.lock=le.LOCK_CONFIG if le.scopeok(dict(r,setup=setup_family(r)),le.LOCK_SCOPE) else None
+  self.original_stop=r['sl'];self.pre_original_sl_mfe=0.;self.original_sl_hit=False
  def close_bar(self,o,h,l,c,i):
+  if i>self.k and not self.original_sl_hit:
+   s=self.s;adv=l[i] if s==1 else h[i]
+   self.pre_original_sl_mfe=max(self.pre_original_sl_mfe,self.peak,max(0.,s*((h[i] if s==1 else l[i])-self.entry)))
+   if s*(adv-self.original_stop)<=E:self.original_sl_hit=True
   super().close_bar(o,h,l,c,i)
   if self.pending or self.lock is None:return
   a,b,kind,v=self.lock;s=self.s
@@ -1037,6 +1042,7 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
  def finish(i,px,reason):
   nonlocal active,locked,failed_episode,actual_failure,actual_failure_index
   tr=active.finish(t[i],px,reason)
+  tr['mfe_before_original_sl']=round(active.pre_original_sl_mfe,2)
   if 'ssl_original_sl' in active.r:
    tr.update({k:v for k,v in active.r.items() if k.startswith('ssl_')})
   if active.r['setup'] in OPEN_PRICE_SETUPS.values():
@@ -1571,24 +1577,69 @@ def execute_task(task):
     return day,tr,audit
 
 def summary(d,dates):
+    if not d.empty:
+        entry_hour=pd.to_datetime(d.entry_time,format='%H:%M').dt.strftime('%H:00')
+        report_data=d.assign(_entry_hour=entry_hour)
+    else:
+        report_data=d.assign(_entry_hour=pd.Series(dtype='object'))
     def group(n):
-        periods=sorted({day[:n] for day in dates});q=d.assign(period=d.date.str[:n]).groupby('period').agg(entries=('net','size'),wins=('net',lambda x:int((x>0).sum())),losses=('net',lambda x:int((x<0).sum())),net=('net','sum'),mfe=('mfe','sum')).reindex(periods,fill_value=0)
+        periods=sorted({day[:n] for day in dates})
+        q=report_data.assign(period=d.date.str[:n]).groupby('period').agg(
+            entries=('net','size'),wins=('net',lambda x:int((x>0).sum())),
+            losses=('net',lambda x:int((x<0).sum())),net=('net','sum'),
+            mfe=('mfe','sum'),mae=('mae','sum'),avg_mae=('mae','mean'))
+        q=q.reindex(periods,fill_value=0)
+        q['avg_mae']=q['avg_mae'].fillna(0)
         return q
     return group(4),group(7),group(10)
 
+MFE_THRESHOLDS=(20,30,40,50,60,80,100,130,150,180,200,250,300)
+GREEN='\033[32m'; RED='\033[31m'; RESET='\033[0m'
+
+def _color_sign(value):
+    value=float(value)
+    color=GREEN if value>0 else RED if value<0 else ''
+    return f'{color}{value:.2f}{RESET if color else ""}'
+
+def _colored_table(frame):
+    # Apply ANSI color after pandas has aligned the plain text table.
+    plain=frame.to_string(float_format=lambda x:f'{x:.2f}')
+    import re
+    return re.sub(r'(?<![\w.])(-?\d+\.\d{2})(?!\w)',
+                  lambda match:_color_sign(match.group(1)),plain)
+
+def _hour_counts(d,mask=None):
+    data=d if mask is None else d.loc[mask]
+    hours=data['_entry_hour'] if '_entry_hour' in data.columns else pd.to_datetime(data.entry_time,format='%H:%M').dt.strftime('%H:00')
+    counts=hours.value_counts()
+    return ', '.join(f'{h}={int(counts.get(h,0))}' for h in (f'{hour:02d}:00' for hour in range(9,16)))
+
+def print_excursion_report(d,dates):
+    if d.empty:
+        return
+    print('\nENTRIES BY ENTRY HOUR (CUMULATIVE)')
+    hourly=d.assign(_entry_hour=pd.to_datetime(d.entry_time,format='%H:%M').dt.strftime('%H:00'))
+    print(hourly.groupby('_entry_hour').size().reindex([f'{h:02d}:00' for h in range(9,16)],fill_value=0).rename('entries').to_string())
+    mfe_column='mfe_before_original_sl' if 'mfe_before_original_sl' in d.columns else 'mfe'
+    print('\nMFE BEFORE ORIGINAL SL (CUMULATIVE THRESHOLD COUNTS)')
+    print(pd.DataFrame({'MFE points':[f'{n}+' for n in MFE_THRESHOLDS],
+                        'trades reaching':[int((d[mfe_column]>=n).sum()) for n in MFE_THRESHOLDS]}).to_string(index=False))
+
 def print_report(d,dates,entries=False):
     y,m,day=summary(d,dates)
-    if len(dates)<=31:print('\nDAILY\n'+day.to_string(float_format=lambda x:f'{x:.2f}'))
-    print('\nMONTHLY\n'+m.to_string(float_format=lambda x:f'{x:.2f}'))
-    print('\nYEARLY\n'+y.to_string(float_format=lambda x:f'{x:.2f}'))
+    if len(dates)<=31:print('\nDAILY\n'+_colored_table(day))
+    print('\nMONTHLY\n'+_colored_table(m))
+    print('\nYEARLY\n'+_colored_table(y))
     if not d.empty:
-        print('\nSETUP\n'+d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum').to_string(float_format=lambda x:f'{x:.2f}'))
+        setup=d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum')
+        print('\nSETUP\n'+_colored_table(setup))
         if entries:
             extra=[k for k in ('ssl_mode','ssl_original_sl','ssl_extra_risk','ssl_fvg','ssl_ob','ssl_sweep','ssl6_switch','open_price_reference','open_price_breakout','open_price_candle_count') if k in d.columns]
             print('\nTRADES\n'+d[RESULT_COLUMNS+extra].to_string(index=False))
         if 'ssl_mode' in d.columns:print('Structural SL fills:',int(d.ssl_mode.notna().sum()),flush=True)
         if 'ssl6_switch' in d.columns:print('SSL6 overrides:',int(d.ssl6_switch.eq(True).sum()),flush=True)
-    print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={d.net.sum():.2f} MFE={d.mfe.sum():.2f} INDEX POINTS',flush=True)
+    print_excursion_report(d,dates)
+    print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={_color_sign(d.net.sum())} MFE={_color_sign(d.mfe.sum())} MAE={_color_sign(d.mae.sum())} AVG_MAE={_color_sign(d.mae.mean() if not d.empty else 0)} INDEX POINTS',flush=True)
     print('Terminal only: no report files or cached results written.',flush=True)
 
 def main():
