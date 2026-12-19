@@ -60,6 +60,17 @@ python -B backtest/backtest.py --year 2026 --print-trades
 python -B backtest/backtest.py --year 2026 --month 12 --show-candidates --simulate-candidates
 # Single CPU worker for a small machine
 python -B backtest/backtest.py --year 2026 --workers 1
+
+
+
+
+python -B backtest/backtest.py --year 2026 --month 12 --print-trades
+python -B backtest/backtest.py --year 2026 --print-trades
+
+
+#for pullback info:
+python -B backtest/backtest.py --date 2026-12-07 --workers 1 --print-entries --no-pullback-cap --show-candidates --simulate-candidates
+
 ```
 
 Monthly and yearly runs print the actual filled trade table only when `--print-trades` (or its alias `--print-entries`) is supplied. A one-day run prints it automatically. For a one-day run, use `--date YYYY-MM-DD`. Run these commands from `NIFTY_SMC56_FINAL_Workspace_15591/NIFTY_Terminal_Workspace`.
