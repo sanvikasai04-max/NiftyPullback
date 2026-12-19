@@ -1543,7 +1543,7 @@ def run_session(day,g,previous=None,profile=PROFILE,prefix=False,options=DEFAULT
 # ---- Public backtest CLI and shared market-data loader ----
 EXPECTED=pd.date_range('2000-01-01 09:15',periods=375,freq='min').strftime('%H:%M').tolist()
 OHLC=['open','high','low','close']
-RESULT_COLUMNS=['date','setup','side','signal_time','entry_time','entry','sl','exit_time','exit_price','reason','net','mfe','mae']
+RESULT_COLUMNS=['date','setup','side','pullback','reference','signal_time','entry_time','entry','sl','risk','risk_A','exit_time','exit_price','reason','net','mfe','mae']
 
 def read_data(paths,raw=None):
     if raw is None:raw=pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True)
@@ -1594,7 +1594,7 @@ def summary(d,dates):
     return group(4),group(7),group(10)
 
 MFE_THRESHOLDS=(20,30,40,50,60,80,100,130,150,180,200,250,300)
-GREEN='\033[32m'; RED='\033[31m'; RESET='\033[0m'
+GREEN='\033[32m'; RED='\033[31m'; YELLOW='\033[33m'; RESET='\033[0m'
 
 def _color_sign(value):
     value=float(value)
@@ -1614,6 +1614,66 @@ def _hour_counts(d,mask=None):
     counts=hours.value_counts()
     return ', '.join(f'{h}={int(counts.get(h,0))}' for h in (f'{hour:02d}:00' for hour in range(9,16)))
 
+def _print_trade_table(d, columns):
+    """Print one compact, aligned line per trade without terminal wrapping."""
+    labels={
+        'date':'Date','setup':'Setup','side':'Side','pullback':'PB','reference':'Ref',
+        'signal_time':'Signal','entry_time':'EntryTime','entry':'Entry','sl':'SL',
+        'risk_pts':'RiskPts','exit_time':'Exit','exit_price':'ExitPx',
+        'reason':'Reason','net':'PnL','mfe':'MFE','mae':'MAE',
+        'qualified':'Qual','decision':'Decision','shadow_exit':'ShExit',
+        'shadow_px':'ShPx','shadow_reason':'ShReason','shadow_pnl':'ShPnL',
+        'shadow_mfe':'ShMFE','shadow_mae':'ShMAE',
+    }
+    widths={
+        'date':10,'setup':14,'side':4,'pullback':2,'reference':5,
+        'signal_time':6,'entry_time':8,'entry':9,'sl':9,'risk_pts':7,
+        'exit_time':5,'exit_price':9,'reason':20,'net':8,'mfe':7,'mae':7,
+        'qualified':4,'decision':12,'shadow_exit':5,'shadow_px':9,
+        'shadow_reason':16,'shadow_pnl':8,'shadow_mfe':7,'shadow_mae':7,
+    }
+    def value(v, width, numeric=False):
+        if pd.isna(v):
+            s=''
+        elif isinstance(v,(float,np.floating)):
+            s=f'{v:.2f}'
+        else:
+            s=str(v)
+        if len(s)>width:
+            s=s[:max(0,width-1)]+'~'
+        return s.rjust(width) if numeric else s.ljust(width)
+    numeric={'entry','sl','risk_pts','exit_price','net','mfe','mae',
+             'shadow_px','shadow_pnl','shadow_mfe','shadow_mae'}
+    setup_names={'REVERSAL_PULLBACK_RELEASE':'REV_PB_RELEASE',
+                 'STRUCTURE_REVERSAL':'STRUCT_REV',
+                 'open_price_pullback_1':'OPEN_PB_1',
+                 'open_price_pullback_2':'OPEN_PB_2'}
+    widths_for={c:widths.get(c,max(6,len(labels.get(c,c)))) for c in columns}
+    header=' '.join(labels.get(c,c)[:widths_for[c]].ljust(widths_for[c]) for c in columns)
+    print(header)
+    print(' '.join('-'*widths_for[c] for c in columns))
+    for row in d[columns].itertuples(index=False,name=None):
+        parts=[]
+        for c,v in zip(columns,row):
+            if c=='setup':v=setup_names.get(v,v)
+            cell=value(v,widths_for[c],c in numeric)
+            if v is None or pd.isna(v):
+                parts.append(cell)
+                continue
+            if c in ('net','shadow_pnl'):
+                color=GREEN if float(v)>0 else RED if float(v)<0 else YELLOW
+                cell=f'{color}{cell}{RESET}'
+            elif c in ('mfe','shadow_mfe'):cell=f'{GREEN}{cell}{RESET}'
+            elif c in ('mae','shadow_mae'):cell=f'{RED if float(v)>0 else YELLOW}{cell}{RESET}'
+            elif c=='qualified':
+                color=GREEN if str(v)=='YES' else RED
+                cell=f'{color}{cell}{RESET}'
+            elif c=='decision':
+                color=GREEN if str(v) in ('ENTER','SWITCH') else RED
+                cell=f'{color}{cell}{RESET}'
+            parts.append(cell)
+        print(' '.join(parts))
+
 def print_excursion_report(d,dates):
     if d.empty:
         return
@@ -1625,7 +1685,7 @@ def print_excursion_report(d,dates):
     print(pd.DataFrame({'MFE points':[f'{n}+' for n in MFE_THRESHOLDS],
                         'trades reaching':[int((d[mfe_column]>=n).sum()) for n in MFE_THRESHOLDS]}).to_string(index=False))
 
-def print_report(d,dates,entries=False):
+def print_report(d,dates,entries=False,tasks=None):
     y,m,day=summary(d,dates)
     if len(dates)<=31:print('\nDAILY\n'+_colored_table(day))
     print('\nMONTHLY\n'+_colored_table(m))
@@ -1634,21 +1694,107 @@ def print_report(d,dates,entries=False):
         setup=d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum')
         print('\nSETUP\n'+_colored_table(setup))
         if entries:
-            extra=[k for k in ('ssl_mode','ssl_original_sl','ssl_extra_risk','ssl_fvg','ssl_ob','ssl_sweep','ssl6_switch','open_price_reference','open_price_breakout','open_price_candle_count') if k in d.columns]
-            print('\nTRADES\n'+d[RESULT_COLUMNS+extra].to_string(index=False))
+            trade_view=d.assign(risk_pts=(d.entry-d.sl).abs())
+            columns=['date','setup','side','pullback','reference','signal_time','entry_time',
+                     'entry','sl','risk_pts','exit_time','exit_price','reason','net','mfe','mae']
+            print('\nACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)')
+            _print_trade_table(trade_view,columns)
         if 'ssl_mode' in d.columns:print('Structural SL fills:',int(d.ssl_mode.notna().sum()),flush=True)
         if 'ssl6_switch' in d.columns:print('SSL6 overrides:',int(d.ssl6_switch.eq(True).sum()),flush=True)
-    print_excursion_report(d,dates)
+    if len(dates)>1:
+        print_excursion_report(d,dates)
     print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={_color_sign(d.net.sum())} MFE={_color_sign(d.mfe.sum())} MAE={_color_sign(d.mae.sum())} AVG_MAE={_color_sign(d.mae.mean() if not d.empty else 0)} INDEX POINTS',flush=True)
     print('Terminal only: no report files or cached results written.',flush=True)
+
+def _candidate_standalone_replay(row, market, previous, profile, options):
+    """Research-only shadow trade: assume this one candidate was filled.
+
+    This deliberately ignores entry filters, active-position exclusivity and
+    daily entry locks. It reuses the existing position management and SL/exit
+    implementation. It must NEVER be included in actual strategy PnL.
+    """
+    o,h,l,c,t,ix=market
+    try:
+        k=ix[row['entry_time']]
+        copied=dict(row,qualified=True)
+        cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
+        active=cls(entry_stop_row(copied,market,options),k,le.CFG[2])
+        for i in range(k,len(t)):
+            if i>k:
+                if active.pending:
+                    return active.finish(t[i],float(o[i]),active.pending)
+                if t[i]>='15:10':
+                    return active.finish(t[i],float(o[i]),'EOD')
+                if active.s*(o[i]-active.stop)<=E:
+                    return active.finish(t[i],float(o[i]),active.sr)
+            adv=l[i] if active.s==1 else h[i]
+            if active.s*(adv-active.stop)<=E:
+                px=min(active.stop,o[i]) if active.s==1 else max(active.stop,o[i])
+                return active.finish(t[i],float(px),active.sr)
+            active.close_bar(o,h,l,c,i)
+    except (KeyError,ValueError,TypeError,IndexError,AttributeError,ZeroDivisionError) as exc:
+        return {'shadow_error':f'{type(exc).__name__}: {exc}'}
+    return {'shadow_error':'No closed position found'}
+
+
+def print_candidate_diagnostics(audit,dates,options,tasks=None,profile=PROFILE,shadow=False):
+    """Two independent sections: executed trades stay in TRADES; candidates are research only."""
+    from collections import Counter,defaultdict
+    grouped=defaultdict(list)
+    for r in audit:
+        grouped[r['date']].append(r)
+    task_lookup={day:(g,previous) for day,g,previous in (tasks or [])}
+    print('\nALL DETECTED CANDIDATES (NOT ACTUAL TRADES)')
+    print(f'CORE pullback cap: {"OFF" if options.max_core_pullbacks == 0 else options.max_core_pullbacks}')
+    print('Every row is a generated setup candidate, including rejected signals.')
+    print('Qualified means setup filters passed; ENTER/SWITCH means an actual trade occurred.')
+    print('The actual executed trades, with actual PnL/MFE/MAE, are printed separately above.')
+    for day in dates:
+        rows=grouped.get(day,[])
+        if not rows:
+            continue
+        market=None;previous=None
+        if shadow and day in task_lookup:
+            g,previous=task_lookup[day]
+            o,h,l,c=(g[key].to_numpy(dtype=float) for key in OHLC)
+            t=g.datetime.dt.strftime('%H:%M').tolist()
+            market=(o,h,l,c,t,{x:i for i,x in enumerate(t)})
+        records=[];shadow_errors=[]
+        for r in rows:
+            z={'date':day,'entry_time':r.get('entry_time'),'setup':r.get('setup'),
+               'side':r.get('side'),'pullback':r.get('pullback'),
+               'reference':r.get('reference'),'signal_time':r.get('signal_time'),
+               'entry':r.get('entry'),'sl':r.get('sl'),
+               'risk_pts':abs(float(r['entry'])-float(r['sl'])) if r.get('entry') is not None and r.get('sl') is not None else None,
+               'qualified':'YES' if r.get('qualified') else 'NO','decision':r.get('decision')}
+            if shadow and market is not None:
+                result=_candidate_standalone_replay(r,market,previous,profile,options)
+                z.update(shadow_exit=result.get('exit_time'),shadow_px=result.get('exit_price'),
+                         shadow_reason=result.get('reason'),shadow_pnl=result.get('net'),
+                         shadow_mfe=result.get('mfe'),shadow_mae=result.get('mae'))
+                if result.get('shadow_error'):
+                    shadow_errors.append((r.get('entry_time'),result['shadow_error']))
+            records.append(z)
+        columns=['date','entry_time','setup','side','pullback','reference','signal_time',
+                 'entry','sl','risk_pts','qualified','decision']
+        if shadow:
+            columns+=['shadow_exit','shadow_px','shadow_reason','shadow_pnl','shadow_mfe','shadow_mae']
+        if records:
+            _print_trade_table(pd.DataFrame(records),columns)
+        if shadow_errors:
+            print('  Shadow simulation errors:',shadow_errors)
+        if shadow:
+            print('  Shadow outcomes are hypothetical standalone fills, even for rejected candidates; they ignore overlaps and entry blocks.')
 
 def main():
     import argparse,multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
     from datetime import datetime
     parser=argparse.ArgumentParser(description='NIFTY fresh index replay. SMC56 research reconstruction; terminal only.')
-    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=['CORE',PROFILE],default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-entries',action='store_true');a=parser.parse_args()
+    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=['CORE',PROFILE],default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-trades','--print-entries',dest='print_entries',action='store_true',help='Print aligned full-session movement details for each actual filled trade.');parser.add_argument('--no-pullback-cap',action='store_true',help='Research only: remove max_core_pullbacks=3 cap on CORE candidate numbers; other guards remain active.');parser.add_argument('--show-candidates',action='store_true',help='List ALL detected signals separately from actual executed trades.');parser.add_argument('--simulate-candidates',action='store_true',help='Also show independent hypothetical exit, PnL, MFE and MAE for each detected candidate (research only).');a=parser.parse_args()
     options=CORE_OPTIONS if a.profile == "CORE" else DEFAULT_OPTIONS
+    if a.no_pullback_cap:
+        options=replace(options,max_core_pullbacks=0)
     print("Experimental options:",options,flush=True)
     if a.workers<1:parser.error('workers must be positive')
     month=None
@@ -1682,14 +1828,19 @@ def main():
     print('PROFILE',a.profile,'| FRESH OHLC REPLAY | sessions',len(tasks),flush=True)
     if excluded:print('Skipped invalid/incomplete sessions in supplied CSV(s):',excluded,flush=True)
     tr=[]
+    all_audit=[] if (a.show_candidates or a.simulate_candidates) else None
     def collect(results):
         for i,(day,rows,au) in enumerate(results,1):
             tr.extend(rows)
+            if all_audit is not None:
+                all_audit.extend(au)
             if i%25==0 or i==len(tasks):print(f'Processed {i}/{len(tasks)} sessions',flush=True)
     items=[(*t,a.profile,options) for t in tasks]
     if a.workers==1:collect(map(execute_task,items))
     else:
         with ProcessPoolExecutor(max_workers=a.workers,mp_context=mp.get_context('spawn')) as pool:collect(pool.map(execute_task,items,chunksize=2))
     d=pd.DataFrame(tr) if tr else pd.DataFrame(columns=RESULT_COLUMNS)
-    print_report(d,dates,a.print_entries or bool(a.date))
+    print_report(d,dates,a.print_entries or bool(a.date),tasks)
+    if a.show_candidates or a.simulate_candidates:
+        print_candidate_diagnostics(all_audit,dates,options,tasks,a.profile,a.simulate_candidates)
 if __name__=='__main__':main()

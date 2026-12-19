@@ -52,15 +52,17 @@ python -B backtest/backtest.py --year 2026 --month 9
 python -B backtest/backtest.py --month sep2026
 # One trading day (includes individual trades)
 python -B backtest/backtest.py --date 2026-12-11 --print-entries
+# One month, including ACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)
+python -B backtest/backtest.py --year 2026 --month 12 --print-trades
+# One year, including ACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)
+python -B backtest/backtest.py --year 2026 --print-trades
+# Show generated pullback candidates and their standalone hypothetical results
+python -B backtest/backtest.py --year 2026 --month 12 --show-candidates --simulate-candidates
 # Single CPU worker for a small machine
 python -B backtest/backtest.py --year 2026 --workers 1
-# Include individual trade rows for a longer period
-python -B backtest/backtest.py --year 2026 --print-entries
-# One day with entry details (replace the date as needed)
-python -B backtest/backtest.py --date 2026-12-11 --print-entries
 ```
 
-For a one-day run with entry details, use `--date YYYY-MM-DD --print-entries` in place of `--year 2026 --print-entries`. Replace `2026-12-11` above with the trading date you want. Run these commands from `NIFTY_SMC56_FINAL_Workspace_15591/NIFTY_Terminal_Workspace`.
+Monthly and yearly runs print the actual filled trade table only when `--print-trades` (or its alias `--print-entries`) is supplied. A one-day run prints it automatically. For a one-day run, use `--date YYYY-MM-DD`. Run these commands from `NIFTY_SMC56_FINAL_Workspace_15591/NIFTY_Terminal_Workspace`.
 
 The validated December command (`python -B backtest/backtest.py --year 2026 --month 12`) should end with:
 
