@@ -1,4 +1,18 @@
-"""Shared NIFTY signal and position engine. SMC56 reconstructed from archived source and feature snapshots. Historical research, not approved for live orders.
+"""One-lot NIFTY research replay. Install as backtest/backtest.py alongside
+_engine/ and sync_monthly_data.py in the existing NIFTY terminal workspace.
+
+Run from the project root with python -B backtest/backtest.py.
+This single-lot build always uses SMC56 with selective PB2 and bearish
+5-minute OB Type B. At a +100 excursion the stop protects 50 gross points
+from the next bar, retaining any tighter stop. Existing exits still apply.
+Fresh signals can enter after an exit until the daily net reaches +100
+or the entry time exceeds 14:30 IST. Both limits apply to switches too.
+F3-F7 are enabled for SMC56. A skipped order occupies a virtual position
+until the ordinary exit or switch. Virtual trades never contribute to actual
+PnL or daily profit locks. No additional command-line settings are required.
+All amounts are index points. The engine deducts 2 points per closed trade.
+
+Shared NIFTY signal and position engine. SMC56 reconstructed from archived source and feature snapshots. Historical research, not approved for live orders.
 """
 from pathlib import Path
 import sys, os
@@ -41,6 +55,15 @@ class StrategyOptions:
     enable_reversal_near_sl: bool = False
     enable_f1: bool = False
     enable_f2: bool = False
+    enable_f3_f7: bool = False  # Final order filters; off only for comparison replay
+    disable_r18: bool = False  # Research only: selectively bypass original R18 second-pullback veto
+    selective_pb2: bool = False
+    htf_pe_direct: bool = False
+    exit_rule: str = 'original'
+    fixed_entries: bool = False
+    daily_lock_100: bool = False
+    cutoff_1430: bool = False
+    enable_second_pullback_bos: bool = False  # Optional post-BOS PB2 candidate
 
 # Preserve the four original enabled options; add support-only Structural SL + SSL6.
 DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
@@ -48,7 +71,11 @@ DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
                                   enable_core_failure_protection=False, max_core_pullbacks=3,
                                   enable_open_price_pullback_1=True, enable_open_price_pullback_2=True,
                                   enable_reversal_near_sl=True,
-                                  enable_f1=True, enable_f2=True)
+                                  enable_f1=True, enable_f2=True, enable_f3_f7=True,
+                                  # Single-lot strategy: selective entries and profit protection.
+                                  selective_pb2=True, htf_pe_direct=True,
+                                  exit_rule='lock50', fixed_entries=False,
+                                  daily_lock_100=True, cutoff_1430=True)
 CORE_OPTIONS = StrategyOptions()
 EARLY_IFVG_SETUP = 'SMC_NEW_EARLY_IFVG'
 OPEN_PRICE_PULLBACK_1 = 'open_price_pullback_1'
@@ -1033,9 +1060,135 @@ def opening_core_reversal_guard(data, signal_i, side):
     protected=min(l[start:last_high+1])
     return any(c[j]<protected-E for j in range(last_high+1,signal_i+1))
 
-def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
+EXIT_RULES = ('original', 'book100', 'trail100', 'step30', 'continuous30',
+              'lock50', 'lock70', 'delayed')
+
+def _profit_floor(rule, peak):
+    """Gross floor after a completed minute. Never lower an existing stop."""
+    if rule in ('original','book100') or peak < 100-E:
+        return None
+    step = 100 + 30*math.floor((peak-100+E)/30)
+    if rule == 'trail100': return step
+    if rule == 'step30': return step-30
+    if rule == 'continuous30': return peak-30
+    if rule == 'lock50': return 50
+    if rule == 'lock70': return 70
+    if rule == 'delayed': return step-60 if step >= 160 else None
+    raise ValueError(f'Unknown exit rule {rule}')
+
+def _update_profit_stop(pos, close, options):
+    floor = _profit_floor(options.exit_rule, pos.peak)
+    if floor is None:
+        return
+    price = pos.entry + pos.s*floor
+    if pos.s*(price-pos.stop) <= E:
+        return
+    # If the completed candle already closed through the new stop, use
+    # the next open. A touched high cannot retroactively fill a stop.
+    crossed = pos.s*(close-price) <= E
+    if options.fixed_entries:
+        pos.comparison_stop = price
+        pos.comparison_due = crossed
+    else:
+        pos.stop = price
+        pos.sr = 'TRAIL'
+        if crossed:
+            pos.pending = 'TRAIL_CLOSE'
+
+# Entry filters evaluated at the proposed fill. Each rule uses the candidate
+# stop, before hybrid adjustment. All bar ranges end at or before the signal.
+ENTRY_FILTERS = {
+    'F3': 'Extended CORE move against the opening gap',
+    'F4': 'Repeated price tests against the last 5m candle',
+    'F5': 'Small reference against a 15m break',
+    'F6': 'Delayed break after a 5m inside bar and 15m doji',
+    'F7': 'Weak close at a session extreme with overlapping bars',
+}
+
+def entry_filter_reasons(data, row, previous=None):
+    """Return the matched IDs. Use only completed bars and the next open."""
+    o,h,l,c,_,ix = data
+    i = ix[row['signal_time']]
+    k = ix[row['entry_time']]
+    j = ix.get(row.get('reference'),i-1)
+    if i < 3 or k != i+1 or not 0 <= j <= i:
+        return ()
+    # Mirror PE prices so the same directional conditions apply to both sides.
+    side = 1 if row['side']=='CE' else -1
+    price = side*o[k]
+    risk = price - side*row['sl']
+    if risk <= 0:
+        return ()
+    O,C = side*o[:k], side*c[:k]
+    H,L = (h[:k],l[:k]) if side==1 else (-l[:k],-h[:k])
+    avg = max(.01,np.mean(H[max(0,i-10):i]-L[max(0,i-10):i]))
+    reasons = []
+
+    # F3. Previous close is unavailable after a data gap. Do not infer it.
+    if (i>=5 and row['setup']=='CORE' and previous is not None
+            and len(previous)>=3 and previous[2] is not None
+            and O[0] < side*previous[2]-risk
+            and price-min(L[i-5:i]) >= 3*risk):
+        reasons.append('F3')
+    if i < 15:
+        return tuple(reasons)
+
+    # End offsets are exclusive, aligned to the 09:15 trading session.
+    end5, end15 = (k//5)*5, (k//15)*15
+    if i >= 30:
+        hist = slice(i-30,i)
+        high,low = max(H[hist]),min(L[hist])
+        touches = np.count_nonzero((L[i-5:i]<=price) & (H[i-5:i]>=price))
+        if (touches >= 3 and C[end5-1] < O[end5-5]
+                and price > low + .75*max(.01,high-low)):
+            reasons.append('F4')
+
+        # F5. The large opposing candle uses the 30-bar mean range.
+        # The small reference uses the shorter 10-bar mean range.
+        if (abs(O[j]-C[j]) <= .25*avg
+                and C[end15-1] < min(L[end15-30:end15-15])):
+            avg30 = np.mean(H[hist]-L[hist])
+            if any(0 < O[n]-price < risk and O[n]-C[n] > avg30
+                   for n in range(i-30,i)):
+                reasons.append('F5')
+
+    inside = (max(H[end5-5:end5]) <= max(H[end5-10:end5-5])
+              and min(L[end5-5:end5]) >= min(L[end5-10:end5-5]))
+    span15 = max(.01,max(H[end15-15:end15])-min(L[end15-15:end15]))
+    if i-j >= 3 and inside and abs(C[end15-1]-O[end15-15]) < .20*span15:
+        reasons.append('F6')
+
+    # F7. Overlap as a fraction of the smaller range in each adjacent pair.
+    if (H[i]-C[i] >= .20*max(.01,H[i]-L[i])
+            and price >= max(H[:i])-.5*avg):
+        hi,lo = H[i-15:i],L[i-15:i]
+        ranges = hi-lo
+        common = np.maximum(0,np.minimum(hi[1:],hi[:-1])-np.maximum(lo[1:],lo[:-1]))
+        smaller = np.maximum(.01,np.minimum(ranges[1:],ranges[:-1]))
+        if np.mean(common/smaller) >= .70:
+            reasons.append('F7')
+    return tuple(reasons)
+
+
+def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,previous=None):
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
  early_ifvg_used=False;failed_episode=None;range_locked=False
+ # Keep the original scheduling state in out. In fixed mode an earlier
+ # exit is recorded separately and cannot create a fresh entry slot.
+ realized=[]
+ def open_position(row, index):
+  # Only test rows the original scheduler would actually fill.
+  reasons=entry_filter_reasons(data,row,previous) if options.enable_f3_f7 else ()
+  if reasons:
+   row=dict(row,virtual_entry=True,entry_filters=reasons)
+  return position_cls(entry_stop_row(row,data,options),index,mode)
+ def profit_exit(i,px,reason):
+  if options.fixed_entries:
+   result=active.finish(t[i],px,reason)
+   result['mfe_before_original_sl']=round(max(active.pre_original_sl_mfe,result['mfe']),2)
+   active.comparison_exit=result
+  else:
+   finish(i,px,reason)
  actual_failure=None;actual_failure_index=-1;actual_rows=[]
  actual_bars=[Bar(tt,oo,hh,ll,cc) for tt,oo,hh,ll,cc in zip(t,o,h,l,c)] if options.enable_core_failure_protection else []
  for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
@@ -1055,12 +1208,25 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
    actual_failure_index=i;actual_rows.clear()
   if options.enable_episode_lock and reason=='SL' and tr['net']<0 and active.r['setup']=='REVERSAL_PULLBACK_RELEASE' and failed_episode is None:
    failed_episode=build_failed_episode(data,piv,active,i,i-1)
-  locked|=tr['net']>=150;active=None
+  # out includes virtual exits for the original scheduling and reversal rules.
+  # Only real trades count toward PnL, trade statistics and daily locks.
+  if not active.r.get('virtual_entry'):
+   realized.append(getattr(active,'comparison_exit',tr))
+   locked |= tr['net']>=150
+  if options.daily_lock_100 and math.fsum(float(z['net']) for z in realized)>=100-E:
+   locked=True
+  active=None
  for i in range(len(t)):
   j=i-9
   if j>=8:
    hi=h[j]>max(h[j-8:j].max(),h[j+1:j+9].max());lo=l[j]<min(l[j-8:j].min(),l[j+1:j+9].min())
    if hi!=lo:piv.append((j,1 if hi else -1,h[j] if hi else l[j]))
+  if active and not hasattr(active,'comparison_exit'):
+   if options.exit_rule=='book100' and active.s*(o[i]-active.entry)>=100-E:
+    active.peak=max(active.peak,active.s*(o[i]-active.entry))
+    profit_exit(i,o[i],'BOOK_GAP')
+   elif hasattr(active,'comparison_stop') and (active.comparison_due or active.s*(o[i]-active.comparison_stop)<=E):
+    profit_exit(i,o[i],'TRAIL_GAP')
   if active:
    if active.pending:finish(i,o[i],active.pending)
    elif t[i]>='15:10':finish(i,o[i],'EOD')
@@ -1068,11 +1234,16 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
   if options.enable_episode_lock and failed_episode is not None and i>0:
    failed_episode,released=update_structural_episode(data,i-1,failed_episode)
    if released:range_locked=False
+  cutoff=options.cutoff_1430 and t[i]>'14:30'
   for r in by.get(i,[]):
    p=active
    allowed=r['qualified']
+   if options.selective_pb2 and r.get('post_bos_pb2'):
+    allowed=allowed and not out and active is None
+   if r['setup']=='HTF_OB_SWEEP_PULLBACK' and active is not None:
+    allowed=False
    if allowed and r['setup']=='CORE' and not out and active is None and r['side']=='CE':
-    allowed=opening_core_reversal_guard(data,ix[r['signal_time']],r['side'])
+    allowed=(r.get('post_bos_pb2',False) or opening_core_reversal_guard(data,ix[r['signal_time']],r['side']))
    if r['setup']=='SMC_NEW_FVG' and (not out or out[-1]['side']==r['side'] or i-ix[out[-1]['exit_time']]>30):allowed=False
    if mode=='previous' and (r['pullback']>3 or r['setup'] in ('REVERSAL_PULLBACK_RELEASE',) or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
@@ -1095,8 +1266,9 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
     allowed=False;rejection='EARLY_IFVG_SESSION_LIMIT' if early_ifvg_used else 'EARLY_IFVG_ACTIVE_POSITION'
    if not allowed:decision=rejection or 'FILTER_BLOCK'
    elif locked:decision='DAILY_LOCK'
+   elif active is None and cutoff:decision='AFTER_1430'
    elif active is None:
-    active=position_cls(entry_stop_row(r,data,options),i,mode);decision='ENTER'
+    active=open_position(r,i);decision='ENTER'
     if r['setup']==EARLY_IFVG_SETUP:early_ifvg_used=True
    elif r['setup'].startswith('SMC_NEW_'):decision='NEW_SETUP_ACTIVE_BLOCK'
    elif active.r['side']==r['side']:decision='SAME_SIDE_ACTIVE'
@@ -1107,20 +1279,47 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS):
     ssl6_override=not ok and ssl6_can_switch(active,r,data,i,options)
     if ssl6_override:active.ssl6_exit=True
     if ok or ssl6_override:
-     finish(i,o[i],'OSRE_'+r['setup']);decision='SWITCH' if not locked else 'EXIT_ONLY_DAILY_LOCK'
-     if not locked:active=position_cls(entry_stop_row(r,data,options),i,mode)
+     finish(i,o[i],'OSRE_'+r['setup'])
+     if locked:decision='EXIT_ONLY_DAILY_LOCK'
+     elif cutoff:decision='EXIT_ONLY_TIME'
+     else:
+      decision='SWITCH'
+      active=open_position(r,i)
     else:decision='MAJOR_STRUCTURE_BLOCK'
-   audit.append(dict(active.r if decision in ('ENTER','SWITCH') else r,mode=mode,decision=decision,active_before=None if p is None else p.r['signal_time']))
+   record=active.r if decision in ('ENTER','SWITCH') else r
+   if decision in ('ENTER','SWITCH') and record.get('virtual_entry'):
+    decision='VIRTUAL_'+record['entry_filters'][0]
+   audit.append(dict(record,mode=mode,decision=decision,active_before=None if p is None else p.r['signal_time']))
   if prefix and i==len(t)-1:
    state=None if active is None else dict(row=active.r,stop=active.stop,stop_reason=active.sr,peak=active.peak,mae=active.mae)
-   return out,audit,state
+   if active and active.r.get('virtual_entry'):
+    return realized,audit,None
+   if active and hasattr(active,'comparison_exit'):
+    return realized+[active.comparison_exit],audit,None
+   return realized,audit,state
   if active:
    adv=l[i] if active.s==1 else h[i]
-   if active.s*(adv-active.stop)<=E:finish(i,min(active.stop,o[i]) if active.s==1 else max(active.stop,o[i]),active.sr)
-   else:active.close_bar(o,h,l,c,i)
+   s=active.s
+   fav=h[i] if s==1 else l[i]
+   if (hasattr(active,'comparison_stop') and not hasattr(active,'comparison_exit')
+       and s*(adv-active.comparison_stop)<=E and s*(active.comparison_stop-active.stop)>E):
+    profit_exit(i,active.comparison_stop,'TRAIL')
+   # On an ambiguous bar the already active stop is evaluated first.
+   if s*(adv-active.stop)<=E:
+    finish(i,min(active.stop,o[i]) if s==1 else max(active.stop,o[i]),active.sr)
+   elif (options.exit_rule=='book100' and not hasattr(active,'comparison_exit')
+         and s*(fav-active.entry)>=100-E):
+    active.peak=100.
+    active.pre_original_sl_mfe=max(active.pre_original_sl_mfe,100.)
+    profit_exit(i,active.entry+s*100,'BOOK')
+    if active:active.close_bar(o,h,l,c,i)
+   else:
+    active.close_bar(o,h,l,c,i)
+    if not hasattr(active,'comparison_exit'):
+     _update_profit_stop(active,c[i],options)
  assert active is None
- assert all(a['exit_time']<=b['entry_time'] for a,b in zip(out,out[1:]))
- return out,audit
+ assert all(a['exit_time']<=b['entry_time'] for a,b in zip(realized,realized[1:]))
+ return realized,audit
 
 
 PROFILE='SMC56'
@@ -1449,6 +1648,161 @@ def apply_f1_f2(data,rows,options=DEFAULT_OPTIONS):
     return out
 
 
+def post_bos_second_pullback_candidates(day,g,market,options):
+    """Optional symmetric PB2 after a completed local close-BOS.
+
+    Produce only candidates whose classical pullback has already been detected by
+    the archived candle scanner. The scanner is relaxed for discovery only; all
+    its other candidates are discarded. Requires separate earlier close-BOS,
+    opposite reference sweep, confirmation close, and next-open risk <=25.
+    This dedicated setup bypasses the original R6/R18/L2/overlap vetoes only;
+    it does not mutate any of those rules for existing setups.
+    """
+    import textwrap
+    orig=_pb_engine.Structure.step
+    source=textwrap.dedent(inspect.getsource(orig))
+    veto="if ev['overlapping_swings'] and not ev['local_bos'] and not (swing_pair and ev['local_touch']):"
+    if veto not in source:raise RuntimeError('Archived scanner structure changed; cannot apply scoped PB2 probe')
+    scope=_pb_engine.__dict__.copy()
+    exec(source.replace(veto,'if False:'),scope)
+    try:
+        _pb_engine.Structure.step=scope['step']
+        probe_data,rows,_,_=le.eng.candidates(day,g,enable_mss_delay=options.enable_mss_delay)
+    finally:
+        _pb_engine.Structure.step=orig
+    o,h,l,c,t,ix=market
+    output=[]
+    for r in rows:
+        if r['setup']!='CORE' or r['pullback']!=2:continue
+        i=ix[r['signal_time']];j=ix[r['reference']]
+        if not 8<=j<i or i-j>4 or t[i+1]>='15:00':continue
+        sd=1 if r['side']=='CE' else -1
+        O=sd*o;C=sd*c;H=h if sd==1 else -l;L=l if sd==1 else -h
+        # Classical opposing reference breaks the latest directional candle low.
+        prior=next((k for k in range(j-1,max(-1,j-5),-1) if C[k]>O[k]+E),None)
+        if prior is None or not(C[j]<O[j]-E and L[j]<L[prior]-E):continue
+        if not(C[i]>O[i]+E and C[i]>H[j]+E):continue
+        # Confirmed close-BOS BEFORE pullback, not wick-only / future bars.
+        breaks=[q for q in range(max(12,j-12),j) if C[q]>max(H[q-12:q])+E
+                and C[q]-O[q]>=.6*max(E,H[q]-L[q])]
+        if not breaks:continue
+        q=breaks[-1]
+        # Hold above the BOS candle's adverse extreme through confirmation.
+        if min(L[q+1:i+1])<min(L[max(0,q-5):q+1])-E:continue
+        risk=sd*(float(r['entry'])-float(r['sl']))
+        if not 0<risk<=25+E:continue
+        proposed=dict(r,qualified=True,setup='CORE',post_bos_pb2=True,
+                      post_bos_break_time=t[q],post_bos_break_level=float(sd*max(H[q-12:q])),
+                      post_bos_original_rejections=';'.join(x for x in
+                       (r.get('rules',''),r.get('F_matches',''),r.get('J_matches','')) if x))
+        output.append(proposed)
+    return output
+
+
+def _pb2_confirmation(d,side,i,j,q):
+    o,h,l,c,t,ix=d
+    s=1 if side=='CE' else -1
+    O,H,L,C=(o,h,l,c) if s==1 else (-o,-l,-h,-c)
+    first=next((k for k in range(1,q) if L[k]<L[0]-E or H[k]>H[0]+E),None)
+    failed=first is not None and L[first]<L[0]-E and H[first]<=H[0]+E and C[q]>L[0]+E and min(C[q:i+1])>L[0]+E
+    sweep=(i==j+1 and L[i]<L[j]-E and C[i]>H[j]+E)
+    strong=C[i]-O[i]>=.6*(H[i]-L[i])
+    return failed,sweep,strong
+
+
+def _htf_pe_candidates(day,d,counts):
+    o,h,l,c,t,ix=d
+    n=len(t)
+    # Intraday, completed 5m bars, bearish displacement breaks a 3-bar low.
+    bars=[(o[j],max(h[j:j+5]),min(l[j:j+5]),c[j+4]) for j in range(0,n-4,5)]
+    sh=[];sl=[]
+    for j in range(2,n-2):
+        if h[j]>max(h[j-2:j]) and h[j]>max(h[j+1:j+3]):sh.append(j)
+        if l[j]<min(l[j-2:j]) and l[j]<min(l[j+1:j+3]):sl.append(j)
+    used=set();found={}
+    for k in range(3,len(bars)):
+        op,hi,lo,cl=bars[k]
+        if not (op-cl>=.6*(hi-lo) and cl<min(v[2] for v in bars[k-3:k])-E):continue
+        ob=next((m for m in range(k-1,-1,-1) if bars[m][3]>bars[m][0]+E),None)
+        if ob is None or ob in used:continue
+        used.add(ob)
+        low,high=bars[ob][2],bars[ob][1]
+        if max(v[3] for v in bars[ob+1:k+1])>high:continue
+        counts['OB']+=1
+        start=5*k+5
+        touched=False
+        for a in range(start,n-1):
+            if t[a]>='14:59' or h[a]>high+E:break
+            if h[a]<low-E:continue
+            if not touched:counts['mitigated']+=1;touched=True
+            # The sweep wick is inside the OB. Pivot known before sweep.
+            u=next((m for m in reversed(sh) if m+2<a),None)
+            if u is None or not (h[a]>h[u]+E and c[a]<h[u]-E and max(h[u+1:a])<=h[u]+E):continue
+            v=next((m for m in reversed(sl) if u<m and m+2<a),None)
+            if v is None or min(c[v+1:a+1])<l[v]-E:continue
+            counts['type_a']+=1
+            # First MSS close after rejection. Cancel on a new sweep high.
+            mss=None;gaps=[]
+            for m in range(a+1,n-1):
+                if h[m]>h[a]+E:break
+                if m>=a+2 and h[m]<l[m-2]-E and c[m-1]<o[m-1]:gaps.append((m,h[m],l[m-2]))
+                if c[m]<l[v]-E:
+                    mss=m;break
+            if mss is None:continue
+            counts['MSS']+=1
+            # Allow the break candle to be the middle bar of the FVG.
+            m=mss+1
+            if m>=a+2 and h[m]<l[m-2]-E and c[m-1]<o[m-1]:gaps.append((m,h[m],l[m-2]))
+            if not gaps:continue
+            counts['FVG']+=1
+            ref=None;hit=False;gapid=None
+            for j in range(mss+1,n-1):
+                if t[j+1]>='15:00' or h[j]>h[a]+E:break
+                live=[z for z in gaps if z[0]<j and max(c[z[0]+1:j+1])<=z[2]+E]
+                if not live:continue
+                touch=next((z for z in reversed(live) if h[j]>=z[1] and l[j]<=z[2]),None)
+                if touch or h[j]>=low:hit=True;gapid=touch or live[-1]
+                if not hit:continue
+                if c[j]>o[j]+E and c[j-1]<o[j-1]-E and h[j]>h[j-1]+E:
+                    ref=j;break
+            if ref is None:continue
+            # Require the actual pullback reference to trade in a live FVG.
+            if h[u]<low or not touch:continue
+            counts['pullback']+=1
+            for i in range(ref+1,n-1):
+                if t[i+1]>='15:00' or h[i]>h[a]+E or c[i]>gapid[2]+E:break
+                if h[i]>h[ref]+E:break
+                if c[i]>=l[ref]-E:continue
+                if c[i]>=gapid[1]:break
+                if c[i]>=o[i] or o[i+1]>=h[ref] or o[i+1]<=0:break
+                av=max(E,float(np.mean(h[i-10:i]-l[i-10:i])))
+                row=dict(date=day,setup='HTF_OB_SWEEP_PULLBACK',setup_family='CORE',side='PE',pullback=1,reference=t[ref],signal_time=t[i],entry_time=t[i+1],entry=o[i+1],sl=h[ref],A=av,risk_A=(h[ref]-o[i+1])/av,body_A=(o[i]-c[i])/av,bodypct=(o[i]-c[i])/max(E,h[i]-l[i]),qualified=True,obstart=t[5*ob],obknown=t[start-1],oblow=low,obhigh=high,pivot=t[u],pivotlow=t[v],type_a=t[a],mss=t[mss],fvg=t[gapid[0]],gaplow=gapid[1],gaphigh=gapid[2])
+                found.setdefault(i,row)
+                break
+            if any(x['type_a']==t[a] for x in found.values()):break
+    counts['distinct_type_b']+=len(found)
+    return [found[i] for i in sorted(found)]
+
+def _selective_pb2_ok(d,r):
+    if r.get('post_bos_original_rejections')!='R18':return False
+    ix=d[-1]
+    return all(_pb2_confirmation(d,r['side'],ix[r['signal_time']],ix[r['reference']],ix[r['post_bos_break_time']]))
+
+def _merge_strong(day,d,rows,options):
+    from collections import Counter
+    if options.selective_pb2:
+        rows=[r for r in rows if not r.get('post_bos_pb2') or _selective_pb2_ok(d,r)]
+        rows.sort(key=lambda r:(r['entry_time'],bool(r.get('post_bos_pb2'))))
+    if options.htf_pe_direct:
+        # Type A never opens a position. Require immediate Type B rejection.
+        ix=d[-1]
+        strong=[r for r in _htf_pe_candidates(day,d,Counter())
+                if ix[r['signal_time']]==ix[r['reference']]+1
+                and ix[r['reference']]-ix[r['mss']]<=15
+                and r['bodypct']>=.6]
+        rows=sorted(rows+strong,key=lambda r:r['entry_time'])
+    return rows
+
 def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS):
     # Separate passes: rejected OPEN candidates cannot change original CORE.
     original_options=replace(options,enable_open_price_pullback_1=False,
@@ -1458,6 +1812,14 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIO
         with _open_scanner(options):
             _,experimental_rows=_prepare_candidates(day,g,previous,profile,options)
         rows=merge_open_price_candidates(d,rows,experimental_rows)
+    if options.enable_second_pullback_bos or options.selective_pb2:
+        existing={(r['signal_time'],r['side']) for r in rows if r['qualified']}
+        extras=post_bos_second_pullback_candidates(day,g,d,options)
+        # A post-BOS PB2 is its own experimental eligibility path. Existing
+        # CORE/SMC candidates are never requalified or rewritten.
+        extras=[r for r in extras if (r['signal_time'],r['side']) not in existing]
+        rows=sorted(rows+extras,key=lambda r:(r['entry_time'],PRI.get(r['setup'],0),r['side']))
+    rows=_merge_strong(day,d,rows,options)
     rows=apply_reversal_near_sl(d,rows,options)
     return d,apply_f1_f2(d,rows,options)
 
@@ -1536,9 +1898,16 @@ def _prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTI
 
 def run_session(day,g,previous=None,profile=PROFILE,prefix=False,options=DEFAULT_OPTIONS):
     if profile == "CORE": options=CORE_OPTIONS
-    d,rows=prepare_candidates(day,g,previous,profile,options)
-    cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
-    return replay(d,rows,le.CFG[2],cls,prefix,options)
+    # The R18 predicate lives in the packaged integrated engine. Scope the
+    # experiment to this session and always restore the original rules.
+    saved_r18 = le.eng.R.pop('18', None) if options.disable_r18 else None
+    try:
+        d,rows=prepare_candidates(day,g,previous,profile,options)
+        cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
+        return replay(d,rows,le.CFG[2],cls,prefix,options,previous=previous)
+    finally:
+        if saved_r18 is not None:
+            le.eng.R['18'] = saved_r18
 
 # ---- Public backtest CLI and shared market-data loader ----
 EXPECTED=pd.date_range('2000-01-01 09:15',periods=375,freq='min').strftime('%H:%M').tolist()
@@ -1575,6 +1944,98 @@ def execute_task(task):
     for r in tr+audit:
         for key in ('lock_features','external','htf','continuation','ctx'):r.pop(key,None)
     return day,tr,audit
+
+# Each comparison changes only one feature (or one explicitly named group).
+# These are separate full-session replays, not hypothetical per-signal fills.
+RULE_COMPARISONS = (
+    ('Selective second pullback after BOS', 'OFF'),
+    ('5m OB + sweep + MSS Type B PE', 'OFF'),
+    ('Lock +50 gross after +100 MFE', 'OFF'),
+    ('Daily booked net profit reaches +100', 'OFF'),
+    ('14:30 entry cutoff', 'OFF'),
+    ('F1-F7 entry-quality filters', 'OFF'),
+    ('F3-F7 final order filters', 'OFF'),
+)
+
+def rule_comparison_replays(d, raw_rows, previous, options=DEFAULT_OPTIONS):
+    # Candidate detection is shared; every replay has independent position
+    # state. F1/F2 are the final candidate vetoes and can be reapplied.
+    import copy
+    rows=apply_f1_f2(d,raw_rows,options)
+    def play(candidates,opts):
+        cls=make_cls(C['exit'],previous[:2] if previous else None)
+        return replay(d,copy.deepcopy(candidates),le.CFG[2],cls,
+                      options=opts,previous=previous)
+    real,audit=play(rows,options)
+    variants=[
+        ([r for r in rows if not r.get('post_bos_pb2')],replace(options,selective_pb2=False)),
+        ([r for r in rows if r['setup']!='HTF_OB_SWEEP_PULLBACK'],replace(options,htf_pe_direct=False)),
+        (rows,replace(options,exit_rule='original')),
+        (rows,replace(options,daily_lock_100=False)),
+        (rows,replace(options,cutoff_1430=False)),
+        (raw_rows,replace(options,enable_f1=False,enable_f2=False,enable_f3_f7=False)),
+        (rows,replace(options,enable_f3_f7=False)),
+    ]
+    def counts(trades):
+        import math
+        return (sum(r['net']>0 for r in trades),
+                sum(r['net']<0 for r in trades),
+                sum(r['net']==0 for r in trades),
+                math.fsum(float(r['net']) for r in trades))
+    def key(r):return (r['entry_time'],r['side'],r['setup'])
+    active={key(r):r for r in real}
+    assert len(active)==len(real)
+    results=[]
+    for candidates,opts in variants:
+        alternate,_=play(candidates,opts)
+        alt={key(r):r for r in alternate}
+        assert len(alt)==len(alternate)
+        # Alternative-only fills exclude matching entries with changed exits.
+        # Win/loss flips and exit PnL changes appear in the total comparison.
+        alt_only=[r for k,r in alt.items() if k not in active]
+        actual_only=[r for k,r in active.items() if k not in alt]
+        both=active.keys() & alt.keys()
+        results.append((counts(real),counts(alternate),counts(alt_only),counts(actual_only),
+                        sum(active[k]['net']>0 and alt[k]['net']<0 for k in both),
+                        sum(active[k]['net']<0 and alt[k]['net']>0 for k in both)))
+    return real,audit,results
+
+def execute_report_task(task):
+    day,g,p,profile,options=task
+    # Prepare before F1/F2 so the alternative can restore candidates actually
+    # rejected by those filters; simply toggling flags at replay is inadequate.
+    d,raw_rows=prepare_candidates(day,g,p,profile,
+                                  replace(options,enable_f1=False,enable_f2=False))
+    tr,audit,comparison=rule_comparison_replays(d,raw_rows,p,options)
+    for r in tr+audit:
+        for key in ('lock_features','external','htf','continuation','ctx'):r.pop(key,None)
+    return day,tr,audit,comparison
+
+def print_rule_comparisons(comparisons,dates,virtual_by_period,period_size):
+    import math
+    from datetime import date
+    kind={10:'DAILY',7:'MONTHLY',4:'YEARLY'}[period_size]
+    periods=sorted({day[:period_size] for day in dates})
+    names=('Selective second pullback','HTF OB + MSS','Lock50',
+           'Daily +100 lock','14:30 cutoff','F1-F7 filters')
+    for period in periods+(['TOTAL'] if len(periods)>1 else []):
+        selected=[r for day,r in comparisons if period=='TOTAL' or day[:period_size]==period]
+        label=date.fromisoformat(period+'-01').strftime('%B %Y') if period_size==7 and period!='TOTAL' else period
+        print(f"\n{kind} RULE IMPACT - {label}")
+        print(f"{'Rule':27s} | {'Wins blocked':>12s} | {'Losses blocked':>14s} | {'Wins added':>10s} | {'PnL impact':>10s}")
+        print('-'*85)
+        for i,name in enumerate(names):
+            rec=[v[i] for v in selected]
+            wins_blocked=sum(a[2][0] for a in rec)
+            losses_blocked=sum(a[2][1] for a in rec)
+            wins_added=sum(a[3][0] for a in rec)
+            impact=math.fsum(a[0][3]-a[1][3] for a in rec)
+            print(f"{name:27s} | {wins_blocked:12d} | {losses_blocked:14d} | {wins_added:10d} | {impact:+10.2f}")
+        counts=[sum(c[rule] for y,c in virtual_by_period.items() if period=='TOTAL' or y==period) for rule in ENTRY_FILTERS]
+        if sum(counts):
+            print('F3-F7 skipped orders: '+', '.join(f'{rule}={n}' for rule,n in zip(ENTRY_FILTERS,counts)) + f' | Total={sum(counts)}')
+    print('PnL impact = enabled minus disabled. Counts are distinct fills; each rule is compared separately.')
+
 
 def summary(d,dates):
     if not d.empty:
@@ -1647,7 +2108,8 @@ def _print_trade_table(d, columns):
     setup_names={'REVERSAL_PULLBACK_RELEASE':'REV_PB_RELEASE',
                  'STRUCTURE_REVERSAL':'STRUCT_REV',
                  'open_price_pullback_1':'OPEN_PB_1',
-                 'open_price_pullback_2':'OPEN_PB_2'}
+                 'open_price_pullback_2':'OPEN_PB_2',
+                 'HTF_OB_SWEEP_PULLBACK':'HTF_OB_TYPE_B'}
     widths_for={c:widths.get(c,max(6,len(labels.get(c,c)))) for c in columns}
     header=' '.join(labels.get(c,c)[:widths_for[c]].ljust(widths_for[c]) for c in columns)
     print(header)
@@ -1695,6 +2157,8 @@ def print_report(d,dates,entries=False,tasks=None):
         print('\nSETUP\n'+_colored_table(setup))
         if entries:
             trade_view=d.assign(risk_pts=(d.entry-d.sl).abs())
+            if 'post_bos_pb2' in trade_view:
+                trade_view.loc[trade_view.post_bos_pb2.eq(True),'setup']='CORE_PB2_BOS'
             columns=['date','setup','side','pullback','reference','signal_time','entry_time',
                      'entry','sl','risk_pts','exit_time','exit_price','reason','net','mfe','mae']
             print('\nACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)')
@@ -1721,6 +2185,9 @@ def _candidate_standalone_replay(row, market, previous, profile, options):
         active=cls(entry_stop_row(copied,market,options),k,le.CFG[2])
         for i in range(k,len(t)):
             if i>k:
+                if options.exit_rule=='book100' and active.s*(o[i]-active.entry)>=100-E:
+                    active.peak=max(active.peak,active.s*(o[i]-active.entry))
+                    return active.finish(t[i],float(o[i]),'BOOK_GAP')
                 if active.pending:
                     return active.finish(t[i],float(o[i]),active.pending)
                 if t[i]>='15:10':
@@ -1731,7 +2198,12 @@ def _candidate_standalone_replay(row, market, previous, profile, options):
             if active.s*(adv-active.stop)<=E:
                 px=min(active.stop,o[i]) if active.s==1 else max(active.stop,o[i])
                 return active.finish(t[i],float(px),active.sr)
+            fav=h[i] if active.s==1 else l[i]
+            if options.exit_rule=='book100' and active.s*(fav-active.entry)>=100-E:
+                active.peak=100.
+                return active.finish(t[i],active.entry+active.s*100,'BOOK')
             active.close_bar(o,h,l,c,i)
+            _update_profit_stop(active,c[i],replace(options,fixed_entries=False))
     except (KeyError,ValueError,TypeError,IndexError,AttributeError,ZeroDivisionError) as exc:
         return {'shadow_error':f'{type(exc).__name__}: {exc}'}
     return {'shadow_error':'No closed position found'}
@@ -1748,6 +2220,9 @@ def print_candidate_diagnostics(audit,dates,options,tasks=None,profile=PROFILE,s
     print(f'CORE pullback cap: {"OFF" if options.max_core_pullbacks == 0 else options.max_core_pullbacks}')
     print('Every row is a generated setup candidate, including rejected signals.')
     print('Qualified means setup filters passed; ENTER/SWITCH means an actual trade occurred.')
+    print('VIRTUAL_F3 through VIRTUAL_F7 mark skipped orders. The first matching rule is shown.')
+    if options.fixed_entries:
+        print('Fixed entries use the original position schedule even after an earlier profit exit.')
     print('The actual executed trades, with actual PnL/MFE/MAE, are printed separately above.')
     for day in dates:
         rows=grouped.get(day,[])
@@ -1790,12 +2265,25 @@ def main():
     import argparse,multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
     from datetime import datetime
-    parser=argparse.ArgumentParser(description='NIFTY fresh index replay. SMC56 research reconstruction; terminal only.')
-    parser.add_argument('--year',type=int);parser.add_argument('--month',help='9 with --year 2026, or sep2026, or 2026-09');parser.add_argument('--date','--day',dest='date');parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV(s)');parser.add_argument('--profile',choices=['CORE',PROFILE],default=PROFILE);parser.add_argument('--workers',type=int,default=4);parser.add_argument('--print-trades','--print-entries',dest='print_entries',action='store_true',help='Print aligned full-session movement details for each actual filled trade.');parser.add_argument('--no-pullback-cap',action='store_true',help='Research only: remove max_core_pullbacks=3 cap on CORE candidate numbers; other guards remain active.');parser.add_argument('--show-candidates',action='store_true',help='List ALL detected signals separately from actual executed trades.');parser.add_argument('--simulate-candidates',action='store_true',help='Also show independent hypothetical exit, PnL, MFE and MAE for each detected candidate (research only).');a=parser.parse_args()
-    options=CORE_OPTIONS if a.profile == "CORE" else DEFAULT_OPTIONS
-    if a.no_pullback_cap:
-        options=replace(options,max_core_pullbacks=0)
-    print("Experimental options:",options,flush=True)
+    parser=argparse.ArgumentParser(
+        description='NIFTY single-lot replay with periodic strategy rule impact.',
+        allow_abbrev=False)
+    parser.add_argument('--year',type=int)
+    parser.add_argument('--month',help='Month number with year, or YYYY-MM')
+    parser.add_argument('--date','--day',dest='date')
+    parser.add_argument('--data',type=Path,nargs='+',help='Custom one-minute OHLC CSV files')
+    parser.add_argument('--workers',type=int,default=4)
+    parser.add_argument('--print-trades','--print-entries',dest='print_entries',
+                        action='store_true',help='Print actual trades with P&L, MFE and MAE.')
+    parser.add_argument('--show-candidates',action='store_true',help='Show detected signals and entry decisions.')
+    parser.add_argument('--simulate-candidates',action='store_true',help='Show standalone hypothetical outcomes.')
+    a=parser.parse_args()
+    a.profile=PROFILE
+    options=DEFAULT_OPTIONS
+    print('F3-F7 enabled | Virtual tracking on | Realized P&L only',flush=True)
+    print('SMC56 | SINGLE LOT | Selective PB2 + 5m OB Type B PE | +100 locks +50 gross',flush=True)
+    print('14:30 cutoff ON | Daily booked net profit +100: no new entries | Re-entry on valid signals',flush=True)
+    print('Rule impact report enabled (separate OHLC replays)',flush=True)
     if a.workers<1:parser.error('workers must be positive')
     month=None
     if a.month:
@@ -1828,19 +2316,28 @@ def main():
     print('PROFILE',a.profile,'| FRESH OHLC REPLAY | sessions',len(tasks),flush=True)
     if excluded:print('Skipped invalid/incomplete sessions in supplied CSV(s):',excluded,flush=True)
     tr=[]
+    from collections import Counter
+    from collections import defaultdict
+    period_size=10 if a.date else 7 if month is not None else 4
+    virtual_by_period=defaultdict(Counter)
+    comparisons=[]
     all_audit=[] if (a.show_candidates or a.simulate_candidates) else None
     def collect(results):
-        for i,(day,rows,au) in enumerate(results,1):
+        for i,(day,rows,au,comparison) in enumerate(results,1):
             tr.extend(rows)
+            skipped=Counter(r['entry_filters'][0] for r in au if r.get('virtual_entry'))
+            virtual_by_period[day[:period_size]].update(skipped)
+            comparisons.append((day,comparison))
             if all_audit is not None:
                 all_audit.extend(au)
             if i%25==0 or i==len(tasks):print(f'Processed {i}/{len(tasks)} sessions',flush=True)
     items=[(*t,a.profile,options) for t in tasks]
-    if a.workers==1:collect(map(execute_task,items))
+    if a.workers==1:collect(map(execute_report_task,items))
     else:
-        with ProcessPoolExecutor(max_workers=a.workers,mp_context=mp.get_context('spawn')) as pool:collect(pool.map(execute_task,items,chunksize=2))
+        with ProcessPoolExecutor(max_workers=a.workers,mp_context=mp.get_context('spawn')) as pool:collect(pool.map(execute_report_task,items,chunksize=2))
     d=pd.DataFrame(tr) if tr else pd.DataFrame(columns=RESULT_COLUMNS)
     print_report(d,dates,a.print_entries or bool(a.date),tasks)
+    print_rule_comparisons(comparisons,dates,virtual_by_period,period_size)
     if a.show_candidates or a.simulate_candidates:
         print_candidate_diagnostics(all_audit,dates,options,tasks,a.profile,a.simulate_candidates)
 if __name__=='__main__':main()
