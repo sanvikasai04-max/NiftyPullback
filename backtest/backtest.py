@@ -10,8 +10,10 @@ or the entry time exceeds 14:30 IST. Both limits apply to switches too.
 F1-F7, S1-S6 and widened F3/F4 are enabled for SMC56. A skipped order occupies a virtual position
 until the ordinary exit or switch. Virtual trades never contribute to actual
 PnL or daily profit locks. No additional command-line settings are required.
-E1-E7 selective profit protection is enabled by default; E4-E7 protect a real
+E1-E8 selective profit protection is enabled by default; E4-E8 protect a real
 exit without releasing the original scheduling slot prematurely.
+S7-S10 and refined Type 1/Type 2 continuation entries are enabled. S9-blocked
+first pullbacks are tracked virtually for Type 1, without counting virtual PnL.
 All amounts are index points. The engine deducts 2 points per closed trade.
 
 Shared NIFTY signal and position engine. SMC56 reconstructed from archived source and feature snapshots. Historical research, not approved for live orders.
@@ -70,6 +72,23 @@ class StrategyOptions:
     enable_profit_e4_e6: bool = False
     enable_profit_e7: bool = False
     enable_second_pullback_bos: bool = False  # Optional post-BOS PB2 candidate
+    enable_s7: bool = False
+    enable_s8: bool = False
+    enable_e8: bool = False
+    enable_s9: bool = False
+    enable_s10: bool = False
+    enable_failed_pullback_continuation: bool = False
+    enable_internal_bos_continuation: bool = False
+    continuation_major_wing: int = 8
+    continuation_internal_wing: int = 1
+    continuation_body: float = .6
+    continuation_bos_body: float = .6
+    continuation_bos_atr: float = .1
+    continuation_fvg_retest: bool = False
+    continuation_htf_displacement: float = 0.
+    continuation_break_atr: float = .1
+    continuation_window: int = 20
+    continuation_room_r: float = 1.
 
 # Preserve the four original enabled options; add support-only Structural SL + SSL6.
 DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
@@ -83,7 +102,11 @@ DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
                                   exit_rule='lock50', fixed_entries=False,
                                   daily_lock_100=True, cutoff_1430=True,
                                   enable_structure_filters=True, enable_profit_e1_e3=True,
-                                  enable_profit_e4_e6=True, enable_profit_e7=True)
+                                  enable_profit_e4_e6=True, enable_profit_e7=True,
+                                  enable_s7=True, enable_s8=True, enable_e8=True,
+                                  enable_s9=True, enable_s10=True,
+                                  enable_failed_pullback_continuation=True,
+                                  enable_internal_bos_continuation=True)
 CORE_OPTIONS = StrategyOptions()
 EARLY_IFVG_SETUP = 'SMC_NEW_EARLY_IFVG'
 OPEN_PRICE_PULLBACK_1 = 'open_price_pullback_1'
@@ -1117,6 +1140,9 @@ ENTRY_FILTERS = {
     'S6': '15m opposing sweep + 5m FVG without aligned BOS',
     'F3_WIDE': 'Extended CORE move, widened F3',
     'F4_WIDE': 'Repeated tests near upper range, widened F4',
+    'S7': 'Stagnant repeated pullback',
+    'S8': 'Opposing OB near recent extreme',
+    'S9': 'High-volatility 15m conflict',
 }
 
 def entry_filter_reasons(data, row, previous=None):
@@ -1355,6 +1381,202 @@ def _research_exit_events(d):
   result[(s,5,'HTFPB')]=[(i,p,q) for i,p,q in result[(s,2,'PB')] if any(0<=i-z[0]<=15 for z in arr)]
  return result
 
+
+def _s7_s8_context_flags(data, r, options, m):
+    o,h,l,c,t,ix=data
+    i=ix[r['signal_time']];k=ix[r['entry_time']]
+    sign=1 if r['side']=='CE' else -1
+    H,L,O,C=(h,l,o,c) if sign==1 else (-l,-h,-o,-c)
+    px=sign*o[k];risk=px-sign*r['sl']
+    if i<3 or risk<=0 or i>=k:return
+    A=max(.01,np.mean(H[max(0,i-10):i]-L[max(0,i-10):i]))
+    if options.enable_s7 and i>=30 and r['pullback']>1:
+        if abs(C[i]-O[i-30])<np.mean(H[i-30:i]-L[i-30:i]):m.add('S7')
+    if options.enable_s8 and i>=15 and 'insideOB1' in m:
+        if abs(max(H[i-15:i])-px)<.25*A:m.add('S8')
+
+def _s9_block(data,r):
+    if r.get('continuation_type') or r['setup']!='CORE':return False
+    o,h,l,c,t,ix=data;i=ix[r['signal_time']];k=ix[r['entry_time']]
+    sign=1 if r['side']=='CE' else -1
+    if i<3 or sign*(o[k]-r['sl'])<=0 or i>=k:return False
+    A=max(.01,np.mean(h[max(0,i-10):i]-l[max(0,i-10):i]))
+    end=(i+1)//15*15
+    return A>=15 and end>=15 and sign*o[k]<sign*o[end-15]
+
+def _s10_block(data,r):
+    o,h,l,c,t,ix=data;i=ix[r['signal_time']];k=ix[r['entry_time']]
+    sign=1 if r['side']=='CE' else -1
+    O,H,L,C=(o,h,l,c) if sign==1 else (-o,-l,-h,-c)
+    if i<25 or O[k]-sign*r['sl']<=0:return False
+    a=i-25;hh=H[a:i];ll=L[a:i];cc=C[a:i]
+    top=max(hh);bot=min(ll);W=top-bot
+    if W<=0:return False
+    mid=(top+bot)/2
+    cross=int(np.sum((cc[:-1]>mid)!=(cc[1:]>mid)))
+    peaks=[v for v in range(1,24) if hh[v]>=hh[v-1] and hh[v]>hh[v+1] and hh[v]>=top-.22*W]
+    troughs=[v for v in range(1,24) if ll[v]<=ll[v-1] and ll[v]<ll[v+1] and ll[v]<=bot+.22*W]
+    return (len(peaks)>=2 and len(troughs)>=2 and cross>=3 and bot<O[k]<top and C[i]<top
+            and abs(C[i]-O[a])<=.2*max(.01,sum(abs(np.diff(C[a:i+1])))))
+
+CONTINUATION_TYPES=('FAILED_PULLBACK_CONTINUATION','INTERNAL_BOS_CONTINUATION')
+
+def continuation_candidates(day,data,options):
+    o,h,l,c,t,ix=data;n=len(t)
+    result=[]
+    # Major and internal wings are separate, causal confirmation windows.
+    def known_pivots(H,L,wing):
+        events={}
+        for j in range(wing,n-wing):
+            hi=H[j]>max(H[j-wing:j]) and H[j]>=max(H[j+1:j+wing+1])
+            lo=L[j]<min(L[j-wing:j]) and L[j]<=min(L[j+1:j+wing+1])
+            if hi!=lo:events[j+wing]=(j,1 if hi else -1)
+        return events
+    major_events=known_pivots(h,l,options.continuation_major_wing)
+    # Native major bias changes only on a close through the protected swing.
+    states=[];latest={};bias=0;protected=None;bos=None
+    consumed=set()
+    for i in range(n):
+        if i in major_events:
+            j,k=major_events[i];latest[k]=j
+        for s in (1,-1):
+            if s not in latest or -s not in latest:continue
+            a,b=latest[s],latest[-s]
+            if a>=i or b>=i or (s,a) in consumed:continue
+            edge=h[a] if s==1 else l[a]
+            if s*(c[i]-edge)<=E:continue
+            if bias==-s and protected is not None and s*(c[i]-(h[protected] if s==1 else l[protected]))<=E:continue
+            consumed.add((s,a))
+            if bias!=s or b>(protected if protected is not None else -1):
+                bias,protected,bos=s,b,i
+        states.append((bias,protected,bos))
+    for s in (1,-1):
+        O,H,L,C=(o,h,l,c) if s==1 else (-o,-l,-h,-c)
+        A=np.maximum(E,np.array([np.mean((H-L)[max(0,i-10):i]) if i else H[0]-L[0] for i in range(n)]))
+        ev=known_pivots(H,L,options.continuation_internal_wing);piv=[];internal=[]
+        for i in range(n):
+            if i in ev:
+                j,k=ev[i]
+                if piv and piv[-1][1]==k:
+                    q=piv[-1][0]
+                    if (H[j]>H[q] if k==1 else L[j]<L[q]):piv[-1]=(j,k)
+                else:piv.append((j,k))
+            # Countertrend sequence: high, low, lower high, lower low.
+            if len(piv)>=4 and [k for _,k in piv[-4:]]==[1,-1,1,-1]:
+                a,b,j,k=[q for q,_ in piv[-4:]]
+                if (H[j]<H[a]-E and L[k]<L[b]-E and C[i]>H[j]+E and i>0 and C[i-1]<=H[j]+E
+                    and C[i]-O[i]>=options.continuation_bos_body*max(E,H[i]-L[i])
+                    and C[i]-H[j]>=options.continuation_bos_atr*A[i]):
+                    bias,pr,mb=states[i]
+                    if bias==s and pr is not None and mb is not None:
+                        top=int(mb+np.argmax(H[mb:i+1]))
+                        if top<=a and H[top]>C[i]+E and min(L[pr:i+1])>=L[pr]-E:
+                            internal.append((i,j,k,pr,top,mb))
+            if i<10 or i+1>=n or t[i+1]>='15:00':continue
+            if C[i]<=O[i]+E or (C[i]-O[i])/max(E,H[i]-L[i])<options.continuation_body:continue
+            ref=None
+            # Existing candle pattern: opposing bar takes prior directional
+            # candle low (mirrored high for PE), then first close beyond ref.
+            for j in range(i-1,max(0,i-4),-1):
+                prior=next((q for q in range(j-1,max(-1,j-4),-1) if C[q]>O[q]+E),None)
+                if prior is None or C[j]>=O[j]-E or L[j]>=L[prior]-E:continue
+                if C[i]<=H[j]+E or max(C[j+1:i],default=-np.inf)>H[j]+E:continue
+                ref=j;break
+            if ref is None:continue
+            j=ref;risk=s*(o[i+1]-s*L[i])
+            if risk<=E or risk>25+E or s*o[i+1]<=H[j]+E:continue
+            if C[i]-H[j]<options.continuation_break_atr*A[i]:continue
+            bias,pr,mb=states[i]
+            major_valid=bias==s and pr is not None and mb is not None and min(L[pr:i+1])>=L[pr]-E
+            # Use the last two COMPLETED 15-minute candles only.
+            completed=(i+1)//15*15
+            if options.continuation_htf_displacement and (completed<30 or
+                C[completed-1]-O[completed-30]<options.continuation_htf_displacement*A[i]):continue
+            side='CE' if s==1 else 'PE'
+            base=dict(date=day,setup_family='CORE',side=side,pullback=1,
+                      reference=t[j],signal_time=t[i],entry_time=t[i+1],entry=float(o[i+1]),
+                      sl=float(s*L[i]),A=float(A[i]),risk_A=float(risk/A[i]),
+                      body_A=float((C[i]-O[i])/A[i]),bodypct=float((C[i]-O[i])/max(E,H[i]-L[i])),
+                      qualified=True,continuation_major_bos=t[mb] if mb is not None else '',continuation_protected=float(s*L[pr]) if pr is not None else None,
+                      continuation_protected_index=pr,continuation_major_index=mb)
+            # Existing F1/F2 use CORE-specific feature definitions.
+            probe=dict(base,setup='CORE')
+            probe['lock_features']={'efficiency10':abs(C[i]-C[i-10])/max(E,np.abs(np.diff(C[i-10:i+1])).sum())}
+            if options.enable_f1 and weak_pullback_f1(probe,data):continue
+            if options.enable_f2 and extreme_consolidation_f2(probe,data):continue
+            base['lock_features']=probe['lock_features']
+            if options.enable_failed_pullback_continuation:
+                result.append(dict(base,setup=CONTINUATION_TYPES[0],continuation_state_at_signal=mb))
+            if options.enable_internal_bos_continuation and major_valid:
+                match=next((z for z in reversed(internal) if z[0]<j and i-z[0]<=options.continuation_window
+                            and z[3]==pr and z[5]==mb and min(L[z[0]:i+1])>=L[z[2]]-E
+                            and max(H[z[0]:i+1])<H[z[4]]-E and s*o[i+1]<H[z[4]]-E),None)
+                if match:
+                    q,_,_,_,top,_=match
+                    fvg_retest=any(L[g]>H[g-2]+E and L[j]<=L[g]+E and H[j]>=H[g-2]-E
+                                   and min(C[g+1:i+1])>=H[g-2]-E and C[i]>L[g]+E
+                                   for g in range(max(2,q),j))
+                    if (H[top]-s*o[i+1]>=options.continuation_room_r*risk and
+                        (not options.continuation_fvg_retest or fvg_retest)):
+                        result.append(dict(base,setup=CONTINUATION_TYPES[1],continuation_bos=t[q],
+                                           continuation_range_edge=float(s*H[top])))
+    return result,states
+
+def _allowed_type1(data,r,realized,states,strict):
+ o,h,l,c,t,ix=data;s=1 if r['side']=='CE' else -1
+ same=[z for z in realized if z['side']==r['side']]
+ if len(same)!=1:return False
+ tr=same[0]
+ if tr['reason']!='SL' or tr['net']>=0 or setup_family(tr)!='CORE':return False
+ a,e=ix[tr['entry_time']],ix[tr['exit_time']];i,j=ix[r['signal_time']],ix[r['reference']]
+ if not a<=e<j<i or i-e>25 or a<3:return False
+ O,H,L,C=(o,h,l,c) if s==1 else (-o,-l,-h,-c)
+ # known local BOS before initial trade; original protective swing stays intact
+ prior=[q for q in range(max(3,a-35),a) if C[q]>max(H[max(0,q-5):q])+E]
+ bias,prot,mb=states[a-1]
+ if not prior and bias!=s:return False
+ if prior:
+  q=prior[-1];known=[z for z in range(2,q-1) if L[z]<min(L[z-2:z]) and L[z]<=min(L[z+1:z+3])]
+  protected=L[known[-1]] if known else min(L[:q+1])
+ else:protected=L[prot]
+ if min(C[a:i+1])<protected-E:return False
+ if bias==s and prot is not None and min(C[a:i+1])<L[prot]-E:return False
+ # no major BOS opposite the original direction after entry
+ if any(st[0]==-s and st[2] is not None and st[2]>=a for st in states[a:i+1]):return False
+ # directional resumption must happen after the SL and before fresh pullback reference.
+ edge=max(s*tr['entry'],max(H[a:e],default=s*tr['entry']))
+ bos=None
+ for q in range(e+1,j):
+  lev=edge if strict else max(H[max(e,q-3):q])
+  A=max(.01,np.mean(H[max(0,q-10):q]-L[max(0,q-10):q]))
+  if C[q]>lev+E and C[q]-O[q]>=.6*max(E,H[q]-L[q]) and C[q]-O[q]>=.6*A:
+   bos=q;break
+ if bos is None:return False
+ if not strict and C[bos]<=s*tr['sl']+E:return False
+ r['continuation_bos']=t[bos];r['continuation_failed_entry']=tr['entry_time'];return True
+def _continuation_gate(r,data,realized,states,previous,options,ctx,virtual_seeds=()):
+ typ=r['continuation_type']
+ o,h,l,c,t,ix=data;i=ix[r['signal_time']];k=i+1;s=1 if r['side']=='CE' else -1
+ A=max(.01,np.mean(h[max(0,i-10):i]-l[max(0,i-10):i]));end=k//15*15
+ if s*(c[i]-c[i-10])<0:return False
+ if typ==CONTINUATION_TYPES[0] and s*(c[i]-o[i])<1.2*A:return False
+ if typ==CONTINUATION_TYPES[1] and (end<30 or s*(c[end-1]-o[end-30])<2*A):return False
+ if typ==CONTINUATION_TYPES[0] and not _allowed_type1(data,r,sorted([*realized,*virtual_seeds],key=lambda z:z['entry_time']),states,False):return False
+ if options.enable_s10 and _s10_block(data,r):
+  r['continuation_filter']='S10';return False
+ same=[z for z in realized if z['side']==r['side']]
+ if len(same)>=3:return False
+ if typ==CONTINUATION_TYPES[1] and any(z.get('continuation_bos')==r['continuation_bos'] for z in same):return False
+ if entry_filter_reasons(data,r,previous):return False
+ rr,cc=_research_candidate_context(data,[r],previous,options)
+ k=(r['entry_time'],r['side'],r['setup'])
+ if not rr[0]['qualified'] or _research_order_filter(r,cc[k]):return False
+ ctx[k]=cc[k]
+ return True
+
+def _public_trade(row):
+    return dict(row,setup=row['continuation_type']) if row.get('continuation_type') else row
+
 def _research_candidate_context(data, rows, previous, options):
     """Rebuild the same candidate-level context as the research, per session."""
     o,h,l,c,t,ix=data
@@ -1374,6 +1596,9 @@ def _research_candidate_context(data, rows, previous, options):
         # duplicate key, not the result of any later trade.
         context[key]=(m,hf, R, _research_wide_signals(data,r,previous,.90),
                                     _research_wide_signals(data,r,previous,.95))
+    for r in rows:
+        key=(r['entry_time'],r['side'],r['setup'])
+        _s7_s8_context_flags(data,r,options,context[key][0])
     out=[]
     for r in rows:
         if options.enable_structure_filters and r['qualified']:
@@ -1400,6 +1625,8 @@ def _research_order_filter(row, ctx):
     if 'sweepOpp15' in hf and {'insideFVG5','noBOS5'}<=m:return ('S6',)
     if 'extension' in w90:return ('F3_WIDE',)
     if 'overlap' in w95:return ('F4_WIDE',)
+    if 'S7' in m:return ('S7',)
+    if 'S8' in m:return ('S8',)
     return ()
 
 def _research_position_class(base, data, context, options):
@@ -1437,29 +1664,46 @@ def _research_position_class(base, data, context, options):
             if s*(px-self.stop)>E and (not hasattr(self,'comparison_stop') or s*(px-self.comparison_stop)>E):
                 self.comparison_stop=px
                 self.comparison_due=s*(c[i]-px)<=E
-    return ResearchPosition
+    if not options.enable_e8:return ResearchPosition
+    class E8Position(ResearchPosition):
+        def close_bar(self,o,h,l,c,i):
+            super().close_bar(o,h,l,c,i)
+            if self.pending or self.r.get('virtual_entry') or hasattr(self,'comparison_exit'):return
+            R=context[(self.r['entry_time'],self.r['side'],self.r['setup'])][2]
+            if R<=0 or i-self.k<20:return
+            fav=self.s*((h if self.s==1 else l)[self.k:i+1]-self.entry)
+            peak=max(0.,float(fav.max()))
+            last_peak=max([0]+list(np.flatnonzero(fav>=peak-1e-7)))
+            if peak>=20 or i-self.k-last_peak<20:return
+            if self.s*(c[i]-self.entry)>-.2*R:return
+            opp=signals.get((-self.s,2,'BOS'),{})
+            if i not in opp or opp[i]<self.k:return
+            self.comparison_stop=self.entry+self.s*(self.s*(c[i]-self.entry))
+            self.comparison_due=True
+    return E8Position
 
 
-def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,previous=None):
+def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,previous=None,day=None):
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
  early_ifvg_used=False;failed_episode=None;range_locked=False
- research_enabled=options.enable_structure_filters or options.enable_profit_e1_e3 or options.enable_profit_e4_e6
+ research_enabled=options.enable_structure_filters or options.enable_profit_e1_e3 or options.enable_profit_e4_e6 or options.enable_e8 or options.enable_failed_pullback_continuation or options.enable_internal_bos_continuation
  research_context={}
  if research_enabled:
   rows,research_context=_research_candidate_context(data,rows,previous,options)
-  if options.enable_profit_e1_e3 or options.enable_profit_e4_e6:
+  if options.enable_profit_e1_e3 or options.enable_profit_e4_e6 or options.enable_e8:
    position_cls=_research_position_class(position_cls,data,research_context,options)
  # Keep the original scheduling state in out. In fixed mode an earlier
  # exit is recorded separately and cannot create a fresh entry slot.
- realized=[]
+ realized=[];virtual_seeds=[]
  def open_position(row, index):
   # Only test rows the original scheduler would actually fill.
   reasons=entry_filter_reasons(data,row,previous) if options.enable_f3_f7 else ()
   if not reasons and options.enable_structure_filters:
    reasons=_research_order_filter(row,research_context[(row['entry_time'],row['side'],row['setup'])])
+  if not reasons and options.enable_s9 and _s9_block(data,row):reasons=('S9',)
   if reasons:
    row=dict(row,virtual_entry=True,entry_filters=reasons)
-  return position_cls(entry_stop_row(row,data,options),index,mode)
+  return position_cls(row if row.get('continuation_type') else entry_stop_row(row,data,options),index,mode)
  def profit_exit(i,px,reason):
   if options.fixed_entries or options.enable_profit_e4_e6:
    result=active.finish(t[i],px,reason)
@@ -1470,6 +1714,14 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
  actual_failure=None;actual_failure_index=-1;actual_rows=[]
  actual_bars=[Bar(tt,oo,hh,ll,cc) for tt,oo,hh,ll,cc in zip(t,o,h,l,c)] if options.enable_core_failure_protection else []
  for r in rows:by.setdefault(ix[r['entry_time']],[]).append(r)
+ states=None
+ if options.enable_failed_pullback_continuation or options.enable_internal_bos_continuation:
+  date=day or (rows[0]['date'] if rows else None)
+  if date:
+   extras,states=continuation_candidates(date,data,options)
+   for r in extras:
+    row=dict(r,continuation_type=r['setup'],setup='CORE',pullback=2 if r['setup']==CONTINUATION_TYPES[0] else 1)
+    by.setdefault(ix[row['entry_time']],[]).append(row)
  def finish(i,px,reason):
   nonlocal active,locked,failed_episode,actual_failure,actual_failure_index
   tr=active.finish(t[i],px,reason)
@@ -1480,6 +1732,7 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
    tr.update({k:active.r[k] for k in ('open_price_reference','open_price_breakout','open_price_candle_count')})
   if getattr(active,'ssl6_exit',False):tr['ssl6_switch']=True
   out.append(tr)
+  if active.r.get('virtual_entry') and 'S9' in active.r.get('entry_filters',()) and reason=='SL' and tr['net']<0:virtual_seeds.append(tr)
   if options.enable_core_failure_protection and reason=='SL' and tr['net']<0 and setup_family(active.r)=='CORE':
    # Match the tested gate: freeze from the failed trade's signal candle.
    actual_failure=Failure(active.r['signal_time'],t[i],'BUY' if active.s==1 else 'SELL')
@@ -1516,6 +1769,8 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
   for r in by.get(i,[]):
    p=active
    allowed=r['qualified']
+   if r.get('continuation_type'):
+    allowed=allowed and active is None and not locked and not cutoff and _continuation_gate(r,data,realized,states,previous,options,research_context,virtual_seeds)
    if options.selective_pb2 and r.get('post_bos_pb2'):
     allowed=allowed and not out and active is None
    if r['setup']=='HTF_OB_SWEEP_PULLBACK' and active is not None:
@@ -1542,7 +1797,7 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
     if range_locked:allowed=False;rejection='STRUCTURAL_EPISODE_LOCK'
    if allowed and r['setup']==EARLY_IFVG_SETUP and (early_ifvg_used or active is not None):
     allowed=False;rejection='EARLY_IFVG_SESSION_LIMIT' if early_ifvg_used else 'EARLY_IFVG_ACTIVE_POSITION'
-   if not allowed:decision=rejection or 'FILTER_BLOCK'
+   if not allowed:decision=rejection or r.get('continuation_filter') or 'FILTER_BLOCK'
    elif locked:decision='DAILY_LOCK'
    elif active is None and cutoff:decision='AFTER_1430'
    elif active is None:
@@ -1597,7 +1852,7 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
      _update_profit_stop(active,c[i],options)
  assert active is None
  assert all(a['exit_time']<=b['entry_time'] for a,b in zip(realized,realized[1:]))
- return realized,audit
+ return [_public_trade(r) for r in realized],audit
 
 
 PROFILE='SMC56'
@@ -2182,7 +2437,7 @@ def run_session(day,g,previous=None,profile=PROFILE,prefix=False,options=DEFAULT
     try:
         d,rows=prepare_candidates(day,g,previous,profile,options)
         cls=Base if profile=='CORE' else make_cls(C['exit'],previous[:2] if previous else None)
-        return replay(d,rows,le.CFG[2],cls,prefix,options,previous=previous)
+        return replay(d,rows,le.CFG[2],cls,prefix,options,previous=previous,day=day)
     finally:
         if saved_r18 is not None:
             le.eng.R['18'] = saved_r18
@@ -2237,9 +2492,16 @@ RULE_COMPARISONS = (
     ('E1-E3 selective locks', 'OFF'),
     ('E4-E6 protected exits', 'OFF'),
     ('E7 structural 50% lock', 'OFF'),
+    ('S7 stagnant pullback', 'OFF'),
+    ('S8 opposing OB extreme', 'OFF'),
+    ('E8 stalled trade opposite BOS', 'OFF'),
+    ('S9 high-vol 15m conflict', 'OFF'),
+    ('S10 continuation range trap', 'OFF'),
+    ('Type 1 failed pullback', 'OFF'),
+    ('Type 2 internal BOS', 'OFF'),
 )
 
-def rule_comparison_replays(d, raw_rows, previous, options=DEFAULT_OPTIONS):
+def rule_comparison_replays(d, raw_rows, previous, options=DEFAULT_OPTIONS, day=None):
     # Candidate detection is shared; every replay has independent position
     # state. F1/F2 are the final candidate vetoes and can be reapplied.
     import copy
@@ -2247,7 +2509,7 @@ def rule_comparison_replays(d, raw_rows, previous, options=DEFAULT_OPTIONS):
     def play(candidates,opts):
         cls=make_cls(C['exit'],previous[:2] if previous else None)
         return replay(d,copy.deepcopy(candidates),le.CFG[2],cls,
-                      options=opts,previous=previous)
+                      options=opts,previous=previous,day=day)
     real,audit=play(rows,options)
     variants=[
         ([r for r in rows if not r.get('post_bos_pb2')],replace(options,selective_pb2=False)),
@@ -2261,6 +2523,13 @@ def rule_comparison_replays(d, raw_rows, previous, options=DEFAULT_OPTIONS):
         (rows,replace(options,enable_profit_e1_e3=False)),
         (rows,replace(options,enable_profit_e4_e6=False,enable_profit_e7=False)),
         (rows,replace(options,enable_profit_e7=False)),
+        (rows,replace(options,enable_s7=False)),
+        (rows,replace(options,enable_s8=False)),
+        (rows,replace(options,enable_e8=False)),
+        (rows,replace(options,enable_s9=False)),
+        (rows,replace(options,enable_s10=False)),
+        (rows,replace(options,enable_failed_pullback_continuation=False)),
+        (rows,replace(options,enable_internal_bos_continuation=False)),
     ]
     def counts(trades):
         import math
@@ -2292,7 +2561,7 @@ def execute_report_task(task):
     # rejected by those filters; simply toggling flags at replay is inadequate.
     d,raw_rows=prepare_candidates(day,g,p,profile,
                                   replace(options,enable_f1=False,enable_f2=False))
-    tr,audit,comparison=rule_comparison_replays(d,raw_rows,p,options)
+    tr,audit,comparison=rule_comparison_replays(d,raw_rows,p,options,day=day)
     for r in tr+audit:
         for key in ('lock_features','external','htf','continuation','ctx'):r.pop(key,None)
     return day,tr,audit,comparison
@@ -2304,7 +2573,8 @@ def print_rule_comparisons(comparisons,dates,virtual_by_period,period_size):
     periods=sorted({day[:period_size] for day in dates})
     names=('Selective second pullback','HTF OB + MSS','Lock50',
            'Daily +100 lock','14:30 cutoff','F1-F7 filters','F3-F7 order filters',
-           'S1-S6 + widened F3/F4','E1-E3 selective locks','E4-E6 protected exits','E7 structural 50% lock')
+           'S1-S6 + widened F3/F4','E1-E3 selective locks','E4-E6 protected exits','E7 structural 50% lock',
+           'S7 stagnant pullback','S8 opposing OB extreme','E8 stalled trade BOS','S9 high-vol 15m conflict','S10 continuation range trap','Type 1 failed pullback','Type 2 internal BOS')
     for period in periods+(['TOTAL'] if len(periods)>1 else []):
         selected=[r for day,r in comparisons if period=='TOTAL' or day[:period_size]==period]
         label=date.fromisoformat(period+'-01').strftime('%B %Y') if period_size==7 and period!='TOTAL' else period
@@ -2472,7 +2742,7 @@ def _candidate_standalone_replay(row, market, previous, profile, options):
         if options.enable_profit_e1_e3 or options.enable_profit_e4_e6:
             _,ctx=_research_candidate_context(market,[copied],previous,options)
             cls=_research_position_class(cls,market,ctx,options)
-        active=cls(entry_stop_row(copied,market,options),k,le.CFG[2])
+        active=cls(copied if copied.get('continuation_type') else entry_stop_row(copied,market,options),k,le.CFG[2])
         for i in range(k,len(t)):
             if i>k:
                 if options.exit_rule=='book100' and active.s*(o[i]-active.entry)>=100-E:
@@ -2515,7 +2785,7 @@ def print_candidate_diagnostics(audit,dates,options,tasks=None,profile=PROFILE,s
     print(f'CORE pullback cap: {"OFF" if options.max_core_pullbacks == 0 else options.max_core_pullbacks}')
     print('Every row is a generated setup candidate, including rejected signals.')
     print('Qualified means setup filters passed; ENTER/SWITCH means an actual trade occurred.')
-    print('VIRTUAL_F3-F7, VIRTUAL_S3-S6 and widened F3/F4 mark skipped orders. The first matching rule is shown.')
+    print('Virtual final-order filters mark skipped orders; S10 blocks continuation eligibility. The first matching rule is shown.')
     if options.fixed_entries or options.enable_profit_e4_e6:
         print('Protected exits use the reference position schedule even after an earlier profit exit.')
     print('The actual executed trades, with actual PnL/MFE/MAE, are printed separately above.')
@@ -2531,7 +2801,7 @@ def print_candidate_diagnostics(audit,dates,options,tasks=None,profile=PROFILE,s
             market=(o,h,l,c,t,{x:i for i,x in enumerate(t)})
         records=[];shadow_errors=[]
         for r in rows:
-            z={'date':day,'entry_time':r.get('entry_time'),'setup':r.get('setup'),
+            z={'date':day,'entry_time':r.get('entry_time'),'setup':r.get('continuation_type',r.get('setup')),
                'side':r.get('side'),'pullback':r.get('pullback'),
                'reference':r.get('reference'),'signal_time':r.get('signal_time'),
                'entry':r.get('entry'),'sl':r.get('sl'),
@@ -2575,8 +2845,9 @@ def main():
     a=parser.parse_args()
     a.profile=PROFILE
     options=DEFAULT_OPTIONS
-    print('F1-F7 + S1-S6 + widened F3/F4 enabled | Virtual tracking on | Realized P&L only',flush=True)
-    print('E1-E7 selective profit protection enabled | E4-E7 preserve original entry scheduling',flush=True)
+    print('F1-F7 + S1-S10 + widened F3/F4 enabled | Virtual tracking on | Realized P&L only',flush=True)
+    print('E1-E8 selective profit protection enabled | E4-E8 preserve original entry scheduling',flush=True)
+    print('Type 1 failed pullback + Type 2 internal BOS | CE and PE | S9 virtual failure seed',flush=True)
     print('SMC56 | SINGLE LOT | Selective PB2 + 5m OB Type B PE | +100 locks +50 gross',flush=True)
     print('14:30 cutoff ON | Daily booked net profit +100: no new entries | Re-entry on valid signals',flush=True)
     print('Rule impact report enabled (separate OHLC replays)',flush=True)
