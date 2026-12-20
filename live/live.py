@@ -1,4 +1,4 @@
-"""Read-only live/paper signal adapter. Imports the exact same backtest engine.
+"""Read-only live/paper signal adapter for Pullback + ICT V38 + quality model. Imports shared engine.
 No broker order placement. SMC56 historical parity is not live approval.
 Existing INDstocks collector must supply completed bars and separately observed open.
 """
@@ -8,6 +8,9 @@ from zoneinfo import ZoneInfo
 import argparse, json, math, os, sys, time, urllib.request
 sys.dont_write_bytecode = True
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+# Avoid thread oversubscription during small, minute-by-minute model predictions.
+os.environ.setdefault('OMP_NUM_THREADS','1')
+os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
 import pandas as pd
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backtest'))
@@ -38,7 +41,7 @@ def decision(completed, opening, previous, profile=engine.PROFILE,options=engine
     if g.datetime.iloc[-1]+pd.Timedelta(minutes=1)!=ts:raise ValueError('Opening print must immediately follow last completed bar')
     snapshot={'datetime':ts,'open':price,'high':price,'low':price,'close':price}
     prefix=pd.concat([g[['datetime',*engine.OHLC]],pd.DataFrame([snapshot])],ignore_index=True)
-    trades,audit,pos=engine.run_session(ts.strftime('%Y-%m-%d'),prefix,previous,profile,prefix=True,options=options)
+    trades,audit,pos=engine.run_live_session(ts.strftime('%Y-%m-%d'),prefix,previous,profile,options=options)
     now=ts.strftime('%H:%M');actions=[]
     # Exit before entry at the same observed minute, consistent with research replay.
     for r in trades:
@@ -82,7 +85,11 @@ def read_feed(a):
         if len(g)==375 and (pd.Timestamp(today)-pd.Timestamp(last)).days<=4:
             previous=(float(g.high.max()),float(g.low.min()),float(g.close.iloc[-1]))
     if previous is None and not a.allow_no_previous:raise ValueError('Previous complete session missing. Supply --previous or explicitly acknowledge --allow-no-previous.')
-    return decision(closed,opening,previous,a.profile,engine.CORE_OPTIONS if a.profile == "CORE" else engine.DEFAULT_OPTIONS)
+    result=decision(closed,opening,previous,a.profile,engine.CORE_OPTIONS if a.profile == "CORE" else engine.DEFAULT_OPTIONS)
+    finished=datetime.now(IST)
+    if finished.replace(second=0,microsecond=0)!=minute or finished.second>=a.deadline:
+        raise ValueError('Decision completed outside entry evaluation window; no alert')
+    return result
 
 def telegram(text):
     token=os.environ.get('TELEGRAM_BOT_TOKEN');chat=os.environ.get('TELEGRAM_CHAT_ID')
@@ -111,17 +118,24 @@ def main():
     if not a.completed or not a.open_json:p.error('Use --replay-at or supply --completed and --open-json')
     if a.telegram and not a.watch:p.error('Telegram requires --watch (continuous de-duplication)')
     print('SHADOW ONLY; no broker orders. Historical research profile.',file=sys.stderr,flush=True)
-    seen=set();last_error=None;last_minute=None
+    seen=set();announced=set();last_error=None;last_minute=None
+    def trade_key(event):
+        return (event['date'],event['entry_time'],event['side'],event['setup'])
     while True:
         try:
             key=datetime.now(IST).strftime('%Y-%m-%d %H:%M')
             if key!=last_minute:
                 result=read_feed(a);last_minute=key;last_error=None
                 print(json.dumps(result,default=encode,allow_nan=False),flush=True)
-                for event in result['actions']:
-                    ident=(result['as_of'],event['action'],event['signal_time'],event['side'],event['setup'])
+                # Intrabar exits are known only after the candle closes. Recover them
+                # for entries announced in this process; don't send stale exits at startup.
+                events=[e for e in result.get('completed_exits',[]) if trade_key(e) in announced]
+                events+=result['actions']
+                for event in events:
+                    ident=(trade_key(event),event['action'])
                     if a.telegram and ident not in seen:
                         seen.add(ident) # prevent duplicate alert on ambiguous network timeout
+                        if event['action']=='BUY_OPTION':announced.add(trade_key(event))
                         telegram('SHADOW ONLY | '+result['profile']+'\n'+json.dumps(event,default=encode))
         except (ValueError, OSError, KeyError, RuntimeError) as exc:
             if not a.watch:raise SystemExit(str(exc))

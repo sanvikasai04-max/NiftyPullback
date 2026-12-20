@@ -1,3 +1,9 @@
+# Experimental NIFTY Pullback + ICT V38 replay, 2023–2026.
+# Requires the existing NIFTY_Terminal_Workspace/backtest/_engine/ and data/ CSVs.
+# The reported 30301.18 is an in-sample historical result, not a live-trading claim.
+# No cached trades, date-based winning entries or fitted model files are required.
+# The model is retrained on 2023–2025; 2023–2025 metrics are in-sample.
+# Exact reference environment: numpy 2.3.5, pandas 2.2.3, scikit-learn 1.8.0.
 """One-lot NIFTY research replay. Install as backtest/backtest.py alongside
 _engine/ and sync_monthly_data.py in the existing NIFTY terminal workspace.
 
@@ -22,6 +28,8 @@ from pathlib import Path
 import sys, os
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import json, inspect, copy, math
 from types import SimpleNamespace
 import numpy as np
@@ -1766,7 +1774,7 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
    failed_episode,released=update_structural_episode(data,i-1,failed_episode)
    if released:range_locked=False
   cutoff=options.cutoff_1430 and t[i]>'14:30'
-  for r in by.get(i,[]):
+  for r in sorted(by.get(i,[]),key=lambda x:x['setup'].startswith('ICT_')):
    p=active
    allowed=r['qualified']
    if r.get('continuation_type'):
@@ -1781,6 +1789,10 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
    if mode=='previous' and (r['pullback']>3 or r['setup'] in ('REVERSAL_PULLBACK_RELEASE',) or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited' and (r['setup']=='REVERSAL_PULLBACK_RELEASE' or r['setup'].startswith('SWEEP_')):allowed=False
    if mode=='unlimited_reversal' and r['setup'].startswith('SWEEP_'):allowed=False
+   if r['setup'].startswith('ICT_'):
+    allowed=allowed and active is None and not any(z['setup'].startswith('ICT_') for z in out)
+    if allowed and options.enable_f3_f7 and entry_filter_reasons(data,r,previous):allowed=False
+    if allowed and options.enable_structure_filters and _research_order_filter(r,research_context[(r['entry_time'],r['side'],r['setup'])]):allowed=False
    rejection=None
    if allowed and options.enable_core_failure_protection and actual_failure is not None:
     if i<=actual_failure_index:allowed=False;rejection='ACTUAL_FAILED_RANGE'
@@ -1803,7 +1815,7 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
    elif active is None:
     active=open_position(r,i);decision='ENTER'
     if r['setup']==EARLY_IFVG_SETUP:early_ifvg_used=True
-   elif r['setup'].startswith('SMC_NEW_'):decision='NEW_SETUP_ACTIVE_BLOCK'
+   elif r['setup'].startswith(('SMC_NEW_','ICT_')):decision='NEW_SETUP_ACTIVE_BLOCK'
    elif active.r['side']==r['side']:decision='SAME_SIDE_ACTIVE'
    else:
     s=active.s;profit=s*(c[i-1]-active.entry);ret=profit/max(active.peak,1e-9);pp=[z for z in piv if active.k<=z[0]<active.peak_i and z[1]==-s];level=pp[-1][2] if pp else active.r['sl'];br=-s*(c[i-1]-level)/r['A'];ok=(active.peak>=100 and ret>=.7) if r['setup']=='CISD_RECLAIM' else br>=.5
@@ -2700,7 +2712,7 @@ def print_excursion_report(d,dates):
     hourly=d.assign(_entry_hour=pd.to_datetime(d.entry_time,format='%H:%M').dt.strftime('%H:00'))
     print(hourly.groupby('_entry_hour').size().reindex([f'{h:02d}:00' for h in range(9,16)],fill_value=0).rename('entries').to_string())
     mfe_column='mfe_before_original_sl' if 'mfe_before_original_sl' in d.columns else 'mfe'
-    print('\nMFE BEFORE ORIGINAL SL (CUMULATIVE THRESHOLD COUNTS)')
+    print('\nMFE BEFORE ORIGINAL SL / ICT ACTUAL EXIT (CUMULATIVE THRESHOLD COUNTS)')
     print(pd.DataFrame({'MFE points':[f'{n}+' for n in MFE_THRESHOLDS],
                         'trades reaching':[int((d[mfe_column]>=n).sum()) for n in MFE_THRESHOLDS]}).to_string(index=False))
 
@@ -2725,7 +2737,7 @@ def print_report(d,dates,entries=False,tasks=None):
     if len(dates)>1:
         print_excursion_report(d,dates)
     print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={_color_sign(d.net.sum())} MFE={_color_sign(d.mfe.sum())} MAE={_color_sign(d.mae.sum())} AVG_MAE={_color_sign(d.mae.mean() if not d.empty else 0)} INDEX POINTS',flush=True)
-    print('Terminal only: no report files or cached results written.',flush=True)
+    print('Terminal report only; the fitted model may be saved locally (no cached trade results).',flush=True)
 
 def _candidate_standalone_replay(row, market, previous, profile, options):
     """Research-only shadow trade: assume this one candidate was filled.
@@ -2907,4 +2919,568 @@ def main():
     print_rule_comparisons(comparisons,dates,virtual_by_period,period_size)
     if a.show_candidates or a.simulate_candidates:
         print_candidate_diagnostics(all_audit,dates,options,tasks,a.profile,a.simulate_candidates)
-if __name__=='__main__':main()
+
+# Refined FVG and OTE experimental additions, identical to the prior replay.
+def _extra_old_fvg(day,d,p,refined=False):
+ o,h,l,c,t,ix=d; rr=[]
+ for s in (1,-1):
+  H,L,O,C=(h,l,o,c) if s==1 else (-l,-h,-o,-c)
+  for i in range(30,len(t)-1):
+   if t[i+1]>'14:30':break
+   a=max(.01,np.mean(H[i-10:i]-L[i-10:i])); rng=H[i]-L[i]; body=C[i]-O[i]; risk=s*o[i+1]-L[i]
+   if not (0<rng<=40 and 0<risk<=8 and body/rng>=.8 and body>=.8*a):continue
+   z=(i+1)//5; hh=H[:z*5].reshape(z,5).max(axis=1); ll=L[:z*5].reshape(z,5).min(axis=1); oo=O[:z*5:5]; cc=C[4:z*5:5]
+   if not(C[i]>C[i-30] and cc[-1]>cc[-4] and C[i]>np.mean(C[i-20:i]) and any(cc[k]>max(hh[k-3:k]) and cc[k]>oo[k] for k in range(max(3,z-4),z))):continue
+   if _extra_oppob(hh,ll,oo,cc,s*o[i+1]):continue
+   for j in range(max(2,i-10),i):
+    if L[j]>H[j-2] and C[j-1]-O[j-1]>=.8*a and C[j-1]>max(H[max(0,j-6):j-1]) and min(C[j:i])>=H[j-2] and H[j-2]<=L[i]<=L[j] and C[i]>L[j]:
+     if i-j<=2 and (not refined or (i-j==2 and L[i]<L[j])) and L[j]-H[j-2]<=.2*a and opening_core_reversal_guard(d,i,'CE' if s==1 else 'PE'):rr.append(_extra_row(day,d,s,i,a,'ICT_RECOVERY'))
+     break
+ return rr
+def _extra_oppob(hh,ll,oo,cc,price):
+ z=len(cc)
+ for k in range(max(3,z-8),z):
+  if cc[k]<min(ll[k-3:k]) and oo[k]-cc[k]>=.6*(hh[k]-ll[k]):
+   j=next((j for j in range(k-1,max(-1,k-5),-1) if cc[j]>oo[j]),None)
+   if j is not None and max(cc[k:z])<=hh[j] and ll[j]<=price<=hh[j]:return True
+ return False
+def _extra_row(day,d,s,i,a,setup):
+ o,h,l,c,t,ix=d;rng=h[i]-l[i]; body=s*(c[i]-o[i]);sl=l[i] if s==1 else h[i];risk=s*(o[i+1]-sl)
+ return dict(date=day,setup=setup,setup_family='CORE',side='CE' if s==1 else 'PE',pullback=1,reference=t[i],signal_time=t[i],entry_time=t[i+1],entry=o[i+1],sl=sl,A=a,risk_A=risk/a,body_A=body/a,bodypct=body/rng,qualified=True)
+def _extra_work(task):
+ day,d,p,rows,_=task;op=DEFAULT_OPTIONS;o,h,l,c,t,ix=d
+ old=_extra_old_fvg(day,d,p); better=_extra_old_fvg(day,d,p,True)
+ vr={'OTE70_3R':[]}
+ # Closed-bar only. Each condition is mirrored for PE.
+ for s in (1,-1):
+  H,L,O,C=(h,l,o,c) if s==1 else (-l,-h,-o,-c)
+  side='CE' if s==1 else 'PE'
+  for i in range(30,len(t)-1):
+   if t[i+1]>'14:30':break
+   a=max(.01,np.mean(H[i-10:i]-L[i-10:i])); rng=H[i]-L[i]; body=C[i]-O[i]; risk=O[i+1]-L[i]
+   if not(0<rng<=40 and 0<risk<=12 and body/rng>=.7 and body>=.65*a and C[i]>=O[i+1]-.25*a):continue
+   if not opening_core_reversal_guard(d,i,side):continue
+   z=(i+1)//5; hh=H[:z*5].reshape(z,5).max(axis=1); ll=L[:z*5].reshape(z,5).min(axis=1); oo=O[:z*5:5]; cc=C[4:z*5:5]
+   if _extra_oppob(hh,ll,oo,cc,O[i+1]):continue
+   trend=C[i]>C[i-30] and cc[-1]>cc[-4] and C[i]>np.mean(C[i-20:i])
+   bos=any(cc[k]>max(hh[k-3:k]) and cc[k]-oo[k]>=.6*(hh[k]-ll[k]) for k in range(max(3,z-4),z))
+   mss=C[i]>max(H[i-3:i])
+   room=max(H[i-30:i])-O[i+1]>=1.5*risk
+   # CISD: fresh sweep of old liquidity, break open of the bearish candle run.
+   cisd=False
+   for j in range(i-4,i):
+    if L[j]<min(L[j-15:j]) and C[j]>min(L[j-15:j]) and C[j]<O[j]:
+     q=j
+     while q>max(0,j-5) and C[q-1]<O[q-1]:q-=1
+     if C[i]>max(O[q:j+1]) and max(C[j:i])<=max(O[q:j+1]) and min(L[j+1:i+1])>=L[j] and mss:cisd=True
+   # Bearish FVG flips into support, then first retest of top of gap.
+   ifvg=False
+   for j in range(max(2,i-18),i-1):
+    if H[j]>=L[j-2] or O[j-1]-C[j-1]<a:continue
+    edge=L[j-2]; inv=next((k for k in range(j+1,i) if C[k]>edge and C[k]-O[k]>=.8*a),None)
+    if inv is not None and 1<=i-inv<=4 and min(L[inv+1:i],default=edge)>edge and H[j]<=L[i]<=edge<C[i] and C[i]>H[i-1]:ifvg=True;break
+   # 5m order block after displacement and BOS, first return to the proximal edge.
+   ob5=False; breaker=False
+   for k in range(max(3,z-9),z):
+    if cc[k]>max(hh[k-3:k]) and cc[k]-oo[k]>=.6*(hh[k]-ll[k]):
+     j=next((j for j in range(k-1,max(-1,k-4),-1) if cc[j]<oo[j]),None)
+     if j is not None and 1< i-(k*5+4)<=30 and min(L[k*5+5:i],default=hh[j]+1)>hh[j] and ll[j]<=L[i]<=hh[j]<C[i] and mss:ob5=True
+    if cc[k]<min(ll[k-3:k]) and oo[k]-cc[k]>=.6*(hh[k]-ll[k]):
+     j=next((j for j in range(k-1,max(-1,k-4),-1) if cc[j]>oo[j]),None)
+     if j is None:continue
+     edge=hh[j]
+     inv=next((q for q in range(k*5+5,i) if C[q]>edge and C[q]-O[q]>=a),None)
+     if inv is not None and 1<=i-inv<=5 and min(L[inv+1:i],default=edge+1)>edge and ll[j]<=L[i]<=edge<C[i] and mss:breaker=True
+   # OTE: last impulse pivot high and prior low, actual 62–79% retracement.
+   ote=False
+   for j in range(i-3,max(i-18,2),-1):
+    if H[j]<=max(H[j-3:j]) or H[j]<max(H[j+1:i+1]):continue
+    low=min(L[max(0,j-20):j]); span=H[j]-low
+    if span<3*a:continue
+    rtr=(H[j]-L[i])/span
+    if .62<=rtr<=.79 and min(L[j+1:i+1])>=low and mss and H[j]-O[i+1]>=2*risk:ote=True; ote_room=H[j]-O[i+1]
+    break
+   # Previous-day and opening range sell-side liquidity sweep (mirrored).
+   pdlevel=(p[1] if s==1 else -p[0]) if p else None
+   pds=pdlevel is not None and L[i]<pdlevel<C[i] and min(L[:i])>=pdlevel and mss and (C[i]-pdlevel)>=.5*rng
+   orl=min(L[:15]); ors=L[i]<orl<C[i] and min(L[15:i])>=orl and mss and (C[i]-orl)>=.5*rng
+   # Retest of confirmed 15m FVG zone using 1m displacement confirmation.
+   q=(i+1)//15; H15=H[:q*15].reshape(q,15).max(axis=1);L15=L[:q*15].reshape(q,15).min(axis=1)
+   f15=False
+   for j in range(max(2,q-4),q):
+    if L15[j]>H15[j-2] and j*15+15<=i and min(L[j*15+15:i],default=L15[j]+1)>L15[j] and H15[j-2]<=L[i]<=L15[j]<C[i] and mss:f15=True
+   tests={'CISD':cisd and room,'IFVG':ifvg and trend,'OB5':ob5 and trend,'BREAKER':breaker and room,'OTE':ote and bos,'PDL_SWEEP':pds and room,'OR_SWEEP':ors and room,'FVG15':f15 and trend}
+   strict=body/rng>=.8 and body>=.8*a and risk<=8
+   if tests['OTE'] and strict and rtr<=.70 and risk<=5 and C[i]>C[i-30] and ote_room>=3*risk:
+    vr['OTE70_3R'].append(_extra_row(day,d,s,i,a,'ICT_OTE'))
+ return better+vr['OTE70_3R']
+
+import collections, itertools
+from concurrent.futures import ProcessPoolExecutor, as_completed
+
+def _ict_v38(D):
+    S={}
+    for day,a,t in D:
+     o,h,l,c=a.T; ss={};
+     for w in [5,10,15,30,45,60]:
+      for mode in ['break','reclaim','flip']:
+       sig={}; state={}
+       for i in range(max(w,15),len(a)-1):
+        hi=max(h[i-w:i]);lo=min(l[i-w:i]);
+        for s in [1,-1]:
+         b=hi if s==1 else lo; opp=lo if s==1 else hi
+         if mode=='break' and s*(c[i]-b)>0:sig[i]=s
+         if mode=='reclaim' and (l[i]<opp<c[i] if s==1 else h[i]>opp>c[i]):sig[i]=s
+         if mode=='flip':
+          if s in state:
+           j,v=state[s]
+           if i-j> w:del state[s]
+           elif (l[i]<=v<c[i] if s==1 else h[i]>=v>c[i]):sig[i]=s;del state[s]
+          if s*(c[i]-b)>0 and s not in state:state[s]=(i,b)
+       ss[mode,w]=sig
+     S[day]=ss
+
+    def run(keys,risk,trail,activate):
+     R=[]
+     for day,a,t in D:
+      o,h,l,c=a.T; sig={i:(s,k) for k in keys for i,s in S[day][k].items()};pos=None
+      for i in range(30,len(a)-1):
+       if pos:
+        j,s,e,sl,mfe,k=pos
+        if (l[i]<=sl if s==1 else h[i]>=sl):x=min(o[i],sl) if s==1 else max(o[i],sl)
+        elif t[i]>='15:20':x=c[i];mfe=max(mfe,s*((h[i] if s==1 else l[i])-e))
+        else:
+         mfe=max(mfe,s*((h[i] if s==1 else l[i])-e));
+         if mfe>=activate:sl=max(sl,e+mfe-trail) if s==1 else min(sl,e-mfe+trail)
+         pos=j,s,e,sl,mfe,k;continue
+        R.append((str(day),t[j],s,k,round(s*(x-e),2),round(mfe,2)));pos=None;continue
+       if i in sig and t[i+1]<'15:00':s,k=sig[i];e=o[i+1];pos=i+1,s,e,e-s*risk,0,k
+     return R
+
+    k=('reclaim',5); base=run([k],30,70,50); print('BASE',len(base),sum(x[4] for x in base),sum(x[4]>0 for x in base)); wins={x for x in base if x[4]>0}; losses={x for x in base if x[4]<0}; orig={d:dict(ss[k]) for d,ss in S.items()}; F={}
+    for d,a,t in D:
+     o,h,l,c=a.T; f={}
+     for i,s in orig[d].items():
+      if i<30:continue
+      rng=h[i]-l[i]; prev=h[i-5:i].max()-l[i-5:i].min(); level=l[i-5:i].min() if s==1 else h[i-5:i].max(); sweep=level-l[i] if s==1 else h[i]-level
+      f[i]=[s*(c[i]-o[i]),rng,sweep,s*(c[i]-level),s*(c[i]-c[i-5]),s*(c[i]-c[i-15]),s*(c[i]-c[i-30]),prev, (c[i]-l[i])/rng if s==1 and rng else (h[i]-c[i])/rng if rng else 0, s*(c[i]-o[0]),s*(c[i]-c[i-1])]
+     F[d]=f
+
+    cur={d:{i:s for i,s in orig[d].items() if i not in F[d] or F[d][i][1]<=40} for d in S}
+    for d in S:S[d][k]=cur[d]
+    b=run([k],30,70,50); wins={x for x in b if x[4]>0}; print('base',sum(x[4] for x in b))
+    # two-dimensional structural context: opposite candle sequence and sweep depth relative to range
+    for d,a,t in D:
+     o,h,l,c=a.T
+     for i,s in cur[d].items():
+      if i not in F[d]:continue
+      f=F[d][i];f.extend([f[2]/max(f[1],.01),f[3]/max(f[1],.01),s*(o[i]-c[i-1]),s*(c[i]-o[i-1]),sum(s*(c[i-j]-o[i-j])>0 for j in range(1,6)),s*(c[i]-np.mean(c[i-10:i])),s*(c[i]-np.mean(c[i-20:i]))])
+    for d in S:cur[d]={i:s for i,s in cur[d].items() if i not in F[d] or not(F[d][i][5]<=-43 and F[d][i][14]>=-1.8)}
+    def replay(cur):
+     for d in S:S[d][k]=cur[d]
+     return run([k],30,70,50)
+    r=replay(cur);print('START',len(r),sum(x[4] for x in r),flush=True);start=r; wins={x for x in r if x[4]>0}
+
+    rules=[(5,7,-1,-1,91.29999999999927,-60.04999999999927),(0,3,-1,1,-6.549999999999272,9.049999999999272),(0,12,1,-1,4.849999999998545,-0.4651162790698024),(0,3,1,-1,3.849999999998545,-5.19999999999909),(0,5,-1,-1,1.1000000000021828,51.35000000000218)]
+    for j,z,sj,sz,v,u in rules:cur={d:{i:s for i,s in cur[d].items() if i not in F[d] or not(F[d][i][j]*sj>=v and F[d][i][z]*sz>=u)} for d in cur}
+    r=replay(cur);start=r;wins={x for x in r if x[4]>0};print('V7',len(r),sum(x[4] for x in r));
+    # structural features: range overlap, prior sweep frequency, external liquidity distances, directional efficiency
+    for d,a,t in D:
+     o,h,l,c=a.T
+     for i,s in cur[d].items():
+      if i not in F[d]:continue
+      f=F[d][i]
+      for w in [10,15,30]:
+       hi=max(h[i-w:i]);lo=min(l[i-w:i]);span=hi-lo; level=lo if s==1 else hi
+       f.extend([s*(c[i]-level),s*((hi if s==1 else lo)-c[i]),span,abs(c[i]-c[i-w])/max(sum(abs(np.diff(c[i-w:i+1]))),.01),sum((l[j]<min(l[j-5:j])<c[j] if s==1 else h[j]>max(h[j-5:j])>c[j]) for j in range(i-w+5,i)),max(0,min(max(h[i-w:i-w//2]),max(h[i-w//2:i]))-max(min(l[i-w:i-w//2]),min(l[i-w//2:i])))/max(span,.01)])
+
+    rrules=[(24,35,1,1,33.400000000001455,0.4181529924692778),(18,19,1,1,30.94999999999709,31.650000000001455),(18,30,-1,1,-4.400000000001455,43.35000000000218)]
+    for j,z,sj,sz,v,u in rrules:cur={d:{i:s for i,s in cur[d].items() if i not in F[d] or not(F[d][i][j]*sj>=v and F[d][i][z]*sz>=u)} for d in cur}
+
+    def sim(rule, exitrule=None):
+     mode,w,n,release=rule; R=[]
+     for day,a,t in D:
+      o,h,l,c=a.T; pos=None; locks={}; sig=cur[day]
+      for i in range(30,len(a)-1):
+       for s,(hi,lo,count) in list(locks.items()):
+        if (c[i]>hi or c[i]<lo) if release==0 or s==0 else (c[i]>hi if s==1 else c[i]<lo):del locks[s]
+       if pos:
+        j,s,e,sl,mfe=pos
+        if (l[i]<=sl if s==1 else h[i]>=sl):x=min(o[i],sl) if s==1 else max(o[i],sl)
+        elif t[i]>='15:20':x=c[i];mfe=max(mfe,s*((h[i] if s==1 else l[i])-e))
+        elif exitrule and i>j and mfe<exitrule[0] and i-j>=exitrule[1] and s*(c[i]-e)<-exitrule[2] and (c[i]<min(l[i-exitrule[3]:i]) if s==1 else c[i]>max(h[i-exitrule[3]:i])):x=c[i]
+        else:
+         mfe=max(mfe,s*((h[i] if s==1 else l[i])-e))
+         if mfe>=50:sl=max(sl,e+mfe-70) if s==1 else min(sl,e-mfe+70)
+         pos=j,s,e,sl,mfe;continue
+        pnl=round(s*(x-e),2);R.append((str(day),t[j],s,k,pnl,round(mfe,2)));pos=None
+        if pnl<0 and (mode==0 or mfe<mode):
+         key=s if n>0 else 0; old=locks.get(key); hi=max(h[max(0,j-w):i+1]);lo=min(l[max(0,j-w):i+1]);locks[key]=(hi,lo,(old[2] if old else 0)+1)
+        continue
+       if i in sig and t[i+1]<'15:00':
+        s=sig[i]; lock=locks.get(s if n>0 else 0)
+        if lock and lock[2]>=abs(n):continue
+        e=o[i+1];pos=i+1,s,e,e-s*30,0
+     return R
+
+    rule=(50,30,-2,1); start=sim(rule); protected={x for x in start if x[4]>0}; dec={x for x in start if x[0][5:7]=='12'}; best=sum(x[4] for x in start)
+    # test directional efficiency and range compression using completed bars
+    features={}
+    for d,a,t in D:
+     o,h,l,c=a.T; features[d]={}
+     for i,s in cur[d].items():
+      if i<30:continue
+      features[d][i]=[(abs(c[i]-c[i-w])/max(sum(abs(np.diff(c[i-w:i+1]))),.01),(max(h[i-w:i+1])-min(l[i-w:i+1]))/max(sum(h[i-w:i+1]-l[i-w:i+1]),.01),s*(c[i]-c[i-w])) for w in [5,10,15,30]]
+
+    for w,ef,comp in [(0,.1,.3),(1,.2,.2)]:
+     cur={d:{i:s for i,s in cur[d].items() if i not in features[d] or not(features[d][i][w][0]<=ef and features[d][i][w][1]<=comp)} for d in cur}
+    start=sim(rule);print('BASE',len(start),sum(x[4] for x in start),flush=True)
+    protected={x for x in start if x[4]>0 or x[0][5:7]=='12'};r=start
+    G={}
+    for d,a,t in D:
+     o,h,l,c=a.T;G[d]={}
+     for i,s in cur[d].items():
+      if i<30: G[d][i]=[0]*20;continue
+      f=[]
+      for w in [5,10,15,30]:
+       hi=max(h[i-w:i]);lo=min(l[i-w:i]);span=max(hi-lo,.01);b=s*(c[i-w:i]-o[i-w:i]);f.extend([s*(c[i]-c[i-w])/span,s*(c[i]-(hi+lo)/2)/span,sum(b<0)/w,max(0,max(-b))/span,s*(c[i]-(max(h[i-3:i]) if s==1 else min(l[i-3:i])))/span])
+      G[d][i]=f
+    idx={(str(d),t[i+1]):(d,i) for d,a,t in D for i in cur[d]}
+
+    cur={d:{i:s for i,s in cur[d].items() if not(G[d][i][12]>=.7 and -G[d][i][17]>=-.5666656666666666)} for d in cur}
+    r=sim(rule);start=r;protected={x for x in r if x[4]>0 or x[0][5:7]=='12'};dec={x for x in r if x[0][5:7]=='12'}
+
+    # precompute candidate masks; structural swing, opening range, directional delivery, wick and overlap
+    H={}; idx={}
+    for d,a,t in D:
+     o,h,l,c=a.T
+     for i,s in cur[d].items():
+      idx[str(d),t[i+1]]=(d,i);f=[]
+      for w in [5,10,15,30]:
+       j=max(0,i-w); hi=max(h[j:i]);lo=min(l[j:i]);span=max(hi-lo,.01);mid=(hi+lo)/2
+       f.extend([s*(c[i]-mid)/span,s*(c[i]-c[j])/span,(c[i]-l[i])/(max(h[i]-l[i],.01)) if s==1 else (h[i]-c[i])/max(h[i]-l[i],.01),s*(c[i]-(hi if s==1 else lo))/span, sum(s*np.diff(c[j:i+1])<0)/w,abs(c[i]-c[j])/max(sum(abs(np.diff(c[j:i+1]))),.01), (max(h[j:i+1])-min(l[j:i+1]))/max(sum(h[j:i+1]-l[j:i+1]),.01)])
+      H[d,i]=f
+
+    # Frozen V12 and V13 filters, in original acceptance order.
+    FINAL_RULES = [(4, 19, 1, -1, 0.8, -0.09866016052373555), (8, 26, -1, -1, 0.4, -0.06542055074766355), (4, 9, -1, -1, -0.5, -0.44022769398478884), (0, 7, 1, -1, -0.2, 0.27416667666661815), (2, 3, 1, -1, 0.6, 0.9701754485964147), (15, 19, -1, -1, 0.6, -0.31176103542630196), (5, 20, -1, 1, -0.5, 0.42613030547880554), (17, 20, -1, -1, 0.6, -0.20344826586206902), (8, 15, -1, 1, -0.5, 0.58373669925461), (14, 25, 1, 1, -0.2, 0.5666666766666667), (1, 5, 1, 1, 0, 0.27797834935021654), (1, 5, -1, -1, 0.6, -0.5168539225842282), (15, 25, -1, -1, -0.2, -0.43333332333333335), (1, 7, -1, 1, 0, 0.2342398122249289), (6, 19, 1, -1, 0.4, -0.023400926037444682), (6, 27, 1, -1, 0.6, -0.16829108811565693)]
+    for j,z,sj,sz,v,u in FINAL_RULES:
+     cur={d:{i:side for i,side in cur[d].items() if not(H[d,i][j]*sj>=v and H[d,i][z]*sz>=u)} for d in cur}
+    r=sim(rule)
+    rules14=[(7,1,0.022087552981598778,8,-1,0.20776255707763092),(0,1,-0.011695906432792082,26,1,0.4331144141029769),(0,1,-0.274964393100142,1,-1,0.6686716791979425),(15,-1,0.7167419437203422,21,1,-0.22400824867162258),(8,-1,0.8855713168770223,21,1,-0.4353717774905172)]
+    rules14 += [(5, -1, -0.09750379014912013, 14, -1, 0.4084135687078324), (1, 1, -0.33358433734939397, 22, -1, 0.9019443350584758), (1, 1, -0.5341055341055041, 5, 1, 0.8620363156948198), (8, -1, 0.8516370540565849, 14, 1, -0.42842993244413463), (4, 1, 1.0, 13, -1, -0.2916576160495015), (18, -1, -0.5333333333333333, 19, 1, 0.5462794043718963)]
+    rules14 += [(5, -1, -0.047474596126049484, 26, -1, -0.02873888688380817), (15, -1, 0.9019628034313998, 19, -1, -0.45066599595477), (15, 1, -0.6041316188840553, 20, 1, 0.4446584056346064), (0, 1, -0.015527943300776618, 7, -1, 0.1941714285714532)]
+    rules14 += [(0, 1, -0.2633358380082511, 22, -1, 0.8590318772136981), (2, -1, -0.1748832866478133, 27, -1, -0.1533892100637897), (0, 1, -0.11498138682890297, 5, 1, 0.4254863068519032)]
+    rules14 += [(8,1,-0.7112992190612071,12,1,0.7498504847341072),(2,1,0.7795555555554478,8,-1,0.8820821562393475),(22,-1,0.7122844827586389,26,-1,-0.19711671143871684)]
+    rules14 += [(15, 1, -0.23848880326144148, 25, 1, 0.6333333333333333), (2, -1, -0.35294117647055845, 20, -1, -0.20770960680828196), (7, 1, -0.22973487583259486, 15, -1, 0.7325537809226852), (7, 1, -0.18862275449101792, 8, -1, 0.6038781163435955), (8, 1, 0.3786396069575424, 11, 1, 0.6)]
+    rules14 += [(18, 1, 0.6666666666666666, 26, -1, -0.03369274191226967), (0, 1, -0.36744186046518396, 3, -1, 0.867441860465184), (6, 1, 0.5538776617912513, 7, 1, -0.1509120848570502), (0, 1, -0.11973056773222122, 6, 1, 0.5189408583102093), (12, -1, -0.523091680051388, 13, 1, 0.49421189997956033)]
+    rules14 += [(2, 1, 0.9377291841887135, 19, 1, 0.6104066512258359), (1, 1, 0.027906976744118364, 6, 1, 0.440740740740757), (18, 1, 0.7333333333333333, 25, -1, -0.5), (13, 1, 0.3134452233830943, 20, -1, -0.2076437390516248), (14, -1, 0.08610271903341227, 21, 1, 0.20503068289962287)]
+    rules14 += [(14, -1, 0.033629650091563344, 15, 1, 0.3871363623685881), (8, -1, 0.8418096102039914, 13, -1, -0.32472853405338786), (0, 1, -0.4115753570196138, 21, -1, 0.47737490081987694), (2, -1, -0.20053788337556008, 27, -1, -0.15429560701146527), (14, 1, -0.16010241300656555, 15, -1, 0.5271359180719382)]
+    rules14 += [(11, -1, -0.4, 22, -1, 0.8587114184516819), (18, 1, 0.6666666666666666, 21, 1, 0.048377425765095794), (21, -1, 0.04970868927740015, 22, 1, 0.3304134346261683), (0, 1, -0.256364261168477, 8, -1, 0.784238003486561), (25, 1, 0.5983333333333329, 27, -1, -0.13992883885832322), (0, -1, 0.48913770297394626, 15, 1, 0.48097017420341126)]
+    rules14 += [(14, 1, -0.015288587647217081, 42, -1, 0.5111226835314674), (0, 1, -0.38433224343625405, 14, -1, 0.46218140444937716), (14, 1, 0.09405827034827187, 45, 1, 0.6333333333333333)]
+    rules14 += [(22,1,0.488319084857675,47,-1,0.3509402517066667),(14,1,-0.24893333098617382,22,-1,0.744281830814886),(7,-1,0.47563577402287605,36,1,0.5241584395994956)]
+    rules14 += [(0, 1, -0.47860962566841875, 3, -1, 0.9786096256684674), (14, 1, -0.024865477201970423, 42, -1, 0.5022717387568526), (0, 1, -0.43015332644677334, 6, 1, 0.7861783815711195), (15, -1, 0.8502280108488919, 37, 1, -0.2229428574890562), (22, 1, -0.5430981739252319, 40, 1, 0.8666666666666667)]
+    rules14 += [(14, 1, -0.1310712173521016, 40, 1, 0.678787878787879), (11, -1, -0.5, 22, -1, 0.8702156470062137), (0, -1, 0.38293783717090524, 30, -1, 0.0), (7, 1, -0.4328813528452235, 14, -1, 0.4610261923352918), (0, -1, 0.3576988342042108, 26, 1, 0.7360211183105333)]
+    rules14 += [(0, 1, -0.2906599147978135, 15, -1, 0.8464228164618741), (0, 1, -0.4300155520995366, 3, -1, 0.9300155520995366), (15, -1, 0.7753265738474868, 40, -1, -0.4), (0, 1, -0.23554823759891208, 36, 1, 0.8355640535373219), (0, 1, -0.49878787878789643, 41, -1, -0.0432900432900392), (0, -1, 0.11954550314429961, 5, -1, -0.0021321961620158147)]
+    rules14 += [(6, 1, 0.7807606263982123, 46, -1, -0.17955458163436266), (0, 1, -0.3803088803088964, 3, -1, 0.8803088803088496), (1, -1, 0.6323663616548657, 37, 1, -0.22068468491077467), (14, 1, 0.09950404303732137, 18, 1, 0.6), (8, -1, 0.43583383645529006, 15, 1, 0.42327485608115173)]
+    rules14 += [(14, -1, 0.45007074730112656, 32, 1, -0.30246584867264575), (0, 1, -0.32237103174596354, 32, -1, 0.8114890710382919), (0, 1, -0.050487317157675606, 32, -1, 0.5175015038450284)]
+    rules14 += [(37,1,-0.31465562513951867,42,-1,0.30263377126873914),(2,-1,-0.31608783864416834,47,-1,0.49415754701062853)]
+    rules14 += [(1,1,0.38012958963277405,2,1,0.977209383753407),(0,1,-0.49799799799799077,7,-1,0.4991935483871085)]
+    rules14 += [(22,1,0.27502284893590556,35,1,0.8),(14,1,0.09467629379359165,37,-1,0.6279422731060819)]
+    rules14 += [(1,1,-0.11639105660848931,40,1,0.8)]
+    for j,s,v,z,t,u in rules14:
+     for d in cur:cur[d]={i:b for i,b in cur[d].items() if i<30 or not((list(H[d,i])+list(G[d][i]))[j]*s>=v and (list(H[d,i])+list(G[d][i]))[z]*t>=u)}
+    r=sim(rule)
+
+    for j,sg,v,z,t,u in [(32, 1, -0.29547879256272336, 37, -1, 0.2502438684504041), (1, -1, 0.463576158940442, 5, -1, -0.2485507973601423), (12, -1, -0.04252601263470954, 30, -1, -0.2)]:
+     for d in cur:cur[d]={i:b for i,b in cur[d].items() if i<30 or not((list(H[d,i])+list(G[d][i]))[j]*sg>=v and (list(H[d,i])+list(G[d][i]))[z]*t>=u)}
+
+    r=sim(rule)
+
+    from collections import defaultdict
+    base=r; fullD=D; protected={x for x in base if x[4]>0 or x[0][5:7] in ('02','05','12')}; data={d:(d,a,t) for d,a,t in D}; features={}; specs=[]
+    for w in (5,10,20,30):
+     for d,a,t in D:
+      o,h,l,c=a.T
+      for i,s in cur[d].items():
+       if i<30:continue
+       hi=max(h[i-w:i]);lo=min(l[i-w:i]);span=max(hi-lo,.01); atr=max(np.mean(h[i-w:i]-l[i-w:i]),.01); body=s*(c[i]-o[i]); opp=(h[i]-c[i] if s==1 else c[i]-l[i]); level=hi if s==1 else lo
+       # earlier breakout and return, overlapping range, sweep weak body, opposing rejection, repeated failed excursions
+       f=[sum((h[j]>max(h[j-5:j]) and c[j]<max(h[j-5:j])) if s==1 else (l[j]<min(l[j-5:j]) and c[j]>min(l[j-5:j])) for j in range(i-w+5,i)),span/atr,body/atr,opp/atr,sum((h[j]>hi-.2*span and c[j]<hi-.2*span) if s==1 else (l[j]<lo+.2*span and c[j]>lo+.2*span) for j in range(i-w,i))]
+       features.setdefault((d,i),[]).extend(f)
+    active=list(features); X=np.array([features[k] for k in active]).reshape(-1,20); ix={k:j for j,k in enumerate(active)}; live=np.ones(len(active),bool)
+    for j,sg,v,z,t,u in [(14, 1, 6.0, 16, 1, 9.047421840854284), (12, -1, 0.2583850931675619, 18, -1, -0.276315789473967), (3, -1, -0.01055780430364996, 8, 1, 0.010551365192692156), (1, 1, 2.926136363636355, 6, -1, -2.9638009049776275), (2, 1, 1.0241831720707495, 7, -1, -0.7636738906086097), (8, -1, -0.5353535353534619, 18, 1, 0.6908831908829883), (2, 1, 1.0241831720707495, 16, -1, -3.8529364074698402), (8, -1, -0.047425474255034114, 18, 1, 0.046127234288081596), (1, -1, -1.597802551123353, 14, 1, 5.0)]:
+     mask=(X[:,j]*sg>=v)&(X[:,z]*t>=u)
+     for d in cur:cur[d]={i:b for i,b in cur[d].items() if (d,i) not in ix or not mask[ix[d,i]]}
+     live &= ~mask
+    r=sim(rule);base=r;protected={x for x in r if x[4]>0 or x[0][5:7] in ('02','05','12')}
+    print('V37 REPLAY',len(r),sum(x[4]<0 for x in r),sum(x[4] for x in r),flush=True)
+
+    for j,sg,v,z,t,u in [(6, 1, 3.6889045561680867, 11, -1, -3.9651285806854197), (13, -1, -0.09667080345659342, 18, 1, 0.09562194730099569), (3, 1, 0.8253890606831162, 13, -1, -0.6474860687445295)]:
+     mask=(X[:,j]*sg>=v)&(X[:,z]*t>=u)
+     for d in cur:cur[d]={i:b for i,b in cur[d].items() if (d,i) not in ix or not mask[ix[d,i]]}
+    r=sim(rule)
+    print("V37 winners missing:",len({x for x in base if x[4]>0}-set(r)))
+    print("Protected months equal:",{x for x in base if x[0][5:7] in ("02","05","12")}=={x for x in r if x[0][5:7] in ("02","05","12")})
+    return r
+
+def _score_features(d,s,i):
+ o,h,l,c,t,ix=d;H,L,O,C=(h,l,o,c) if s==1 else (-l,-h,-o,-c)
+ A=max(.01,np.mean(H[i-10:i]-L[i-10:i]));rng=max(.01,H[i]-L[i]);body=(C[i]-O[i])/rng;lev=min(L[i-5:i]);recl=(C[i]-lev)/rng;sw=(lev-L[i])/A;risk=O[i+1]-L[i]
+ f=[body,recl,sw,risk/A,rng/A,A,(i+1)/375,(C[i]-O[0])/A,(O[i+1]-C[i])/A,(C[i]-L[i])/rng]
+ for n in (5,10,15,30,60):
+  j=max(0,i-n);hh=max(H[j:i]);ll=min(L[j:i]);span=max(.01,hh-ll)
+  f.extend([(C[i]-C[j])/A,(C[i]-ll)/span,(hh-C[i])/A,span/A,(C[i]-C[j])/max(.01,np.abs(np.diff(C[j:i+1])).sum()),np.mean(C[j:i]>O[j:i]),np.sum((H[j:i]-np.maximum(C[j:i],O[j:i])))/max(.01,np.sum(H[j:i]-L[j:i]))])
+ z=(i+1)//5;hh=H[:z*5].reshape(z,5).max(axis=1);ll=L[:z*5].reshape(z,5).min(axis=1);oo=O[:z*5:5];cc=C[4:z*5:5]
+ bos=any(cc[k]>max(hh[k-3:k]) and cc[k]>oo[k] for k in range(max(3,z-4),z))
+ trend=C[i]>C[i-30] and cc[-1]>cc[-4]
+ phase=(max(H[i-15:i])-min(L[i-15:i]))<=6*A
+ f.extend([(cc[-1]-oo[-1])/A,(cc[-1]-cc[-4])/A,float(bos),float(trend),float(phase),float(C[i]>max(H[i-3:i]))])
+ return np.array(f),risk,A,body,recl,bos,trend,phase
+
+def _idle_run(day,cfg,base_map,data_map,signals,details=None):
+ risk,target,activate,gap,limit,filtername=cfg
+ b=base_map[day];o,h,l,c,t,ix=data_map[day];N=len(t)
+ busy=np.zeros(N,dtype=bool);starts=set();baseline_net=np.zeros(N)
+ for r in b:
+  j,k=ix[r[0]],ix[r[5]];busy[j:k+1]=True;starts.add(j);baseline_net[k+1:]+=r[3]
+ entries={}
+ for i,s,body,reclaim,bos,trend,phase,rs,f in signals:
+  ok={'all':True,'body40':body>=.4,'body60':body>=.6,'trend':trend,'bos':bos,'phase':phase,'reclaim':body>=.4 and reclaim>=.5,'compress':phase and body>=.4,'momentum':f[10]>0 and body>=.3,'room':f[12]>=2 and body>=.3}[filtername]
+  if ok:entries[i]=s
+ r=[];pos=None;booked=0;count=0
+ # only advance through signal event bars and active trades
+ if not entries:return []
+ for i in range(min(entries),min(N,ix['15:10']+1)):
+  if pos is None:
+   if i not in entries or busy[i] or baseline_net[i]>=100 or baseline_net[i]+booked>=100 or count>=limit:continue
+   s=entries[i];e=o[i];pos=(i,s,e,e-s*risk,0.);count+=1;mae=0.
+  j,s,e,stop,mfe=pos
+  adv=l[i] if s==1 else h[i];fav=h[i] if s==1 else l[i]
+  reason=None;px=None
+  # New baseline order takes precedence at the open (no information from this candle).
+  if i in starts and i!=j:reason='BASE_PRIORITY';px=o[i]
+  elif i==ix['15:10']:reason='EOD';px=o[i]
+  elif s*(o[i]-stop)<=0:reason='GAP_SL';px=o[i]
+  elif s*(adv-stop)<=0:reason='SL';px=stop
+  elif target and s*(fav-e)>=target:reason='TARGET';px=e+s*target;mfe=max(mfe,target)
+  else:
+   mfe=max(mfe,s*(fav-e))
+   mae=max(mae,s*(e-adv))
+   if activate and mfe>=activate:
+    stop=s*max(s*stop,s*e+mfe-gap)
+   pos=(j,s,e,stop,mfe);continue
+  pnl=round(s*(px-e)-2,2);booked+=pnl;r.append((t[j],'CE' if s==1 else 'PE','ICT_IDLE',pnl,round(mfe,2),t[i],reason));pos=None
+  if details is not None:
+   # For open exits do not count the rest of the exit candle. For an
+   # intrabar target, adverse wick ordering is unknown; use conservative MAE.
+   adverse=s*(e-px) if reason!='TARGET' else s*(e-adv)
+   details.append(dict(date=day,setup='ICT_IDLE',side='CE' if s==1 else 'PE',
+        pullback=1,reference=t[j-1],signal_time=t[j-1],entry_time=t[j],
+        entry=float(e),sl=float(e-s*risk),exit_time=t[i],exit_price=float(px),
+        reason=reason,net=float(pnl),mfe=round(float(mfe),2),
+        mae=round(float(max(0.,mae,adverse)),2),mfe_before_original_sl=round(float(mfe),2)))
+ return r
+
+def _prepare_combined(task):
+    day,g,p=task
+    d,rows=prepare_candidates(day,g,p,options=DEFAULT_OPTIONS)
+    return _replay_prepared(day,d,p,rows)
+
+def _replay_prepared(day,d,p,rows):
+    extra=_extra_work((day,d,p,rows,None))
+    tr,_=replay(d,copy.deepcopy(sorted(rows+extra,key=lambda r:r['entry_time'])),le.CFG[2],
+                make_cls(C['exit'],p[:2] if p else None),options=DEFAULT_OPTIONS,previous=p,day=day)
+    return day,d,[(r['entry_time'],r['side'],r['setup'],float(r['net']),float(r['mfe']),r['exit_time'],
+                   float(r.get('mfe_before_original_sl',r['mfe']))) for r in tr], tr
+
+def _ict_from_csv(path,selected=None):
+    source=pd.read_csv(path,parse_dates=['datetime'])
+    source=source[source.datetime.dt.strftime('%H:%M')<'15:30']
+    days=[]
+    for day,g in source.groupby(source.datetime.dt.date):
+        if selected is not None and str(day) not in selected:continue
+        g=g.sort_values('datetime')
+        days.append((day,g[['open','high','low','close']].to_numpy(),g.datetime.dt.strftime('%H:%M').tolist()))
+    # V38's own session coverage and input-parser precision are kept unchanged.
+    if not days:return path.stem.split('_')[1],[]
+    import contextlib,io
+    with contextlib.redirect_stdout(io.StringIO()):trades=_ict_v38(days)
+    return str(days[0][0])[:4], trades
+
+def _quality_records(data_map,base_map,ict_by_year):
+    cfg=(30,60,50,70,1,'all')
+    signals=collections.defaultdict(list)
+    for y in sorted(ict_by_year):
+        for day,t,s,k,_,_ in ict_by_year[y]:
+            if day not in data_map or t not in data_map[day][-1] or t>'14:30':continue
+            i=data_map[day][-1][t]-1
+            if i<30:continue
+            f,risk,a,body,reclaim,bos,trend,phase=_score_features(data_map[day],s,i)
+            signals[day].append((i+1,s,body,reclaim,bos,trend,phase,risk,f))
+    records=[]
+    for day,rr in signals.items():
+        bb=base_map[day];t=data_map[day][4]
+        for rec in rr:
+            i=rec[0];time=t[i]
+            prior=[r for r in bb if r[5]<time]
+            f=np.r_[rec[-1],len(prior),sum(r[3] for r in prior)/100,sum(r[3]>0 for r in prior)]
+            tr=_idle_run(day,cfg,base_map,data_map,[rec])
+            if tr:records.append((day,rec,f,tr[0][3]>0))
+    return records
+
+def _fit_quality(records):
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    train=[r for r in records if r[0]<'2026']
+    X=[r[2] for r in train];Y=[r[3] for r in train]
+    model=HistGradientBoostingClassifier(max_iter=35,max_leaf_nodes=8,min_samples_leaf=30,
+                                         l2_regularization=3,random_state=0).fit(X,Y)
+    lim=np.quantile(model.predict_proba(X)[:,1],.75)
+    return model,float(lim),len(train)
+
+def _apply_quality(records,base_map,data_map,bundle):
+    model,lim,n=bundle
+    cfg=(30,60,50,70,1,'all')
+    if not records:return {},[]
+    score=model.predict_proba([r[2] for r in records])[:,1]
+    sel=collections.defaultdict(list)
+    for (d,rec,_,_),sc in zip(records,score):
+        if sc>=lim:sel[d].append(rec)
+    details=[]
+    extra={d:_idle_run(d,cfg,base_map,data_map,rr,details) for d,rr in sel.items()}
+    print('Training candidates:',n,'Quality threshold:',float(lim),flush=True)
+    return extra,details
+
+def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
+    days=[d for d in sorted(base_map) if (not year or d.startswith(str(year))) and
+          (not month or int(d[5:7])==month)]
+    def pack(seq):
+        return len(seq),sum(r[3]>0 for r in seq),sum(r[3]<0 for r in seq),sum(r[3] for r in seq)
+    def period(label,ds):
+        base=[r for d in ds for r in base_map[d]]
+        ext=[r for d in ds for r in extra.get(d,[])]
+        n,w,l,p=pack(base+ext);en,ew,el,ep=pack(ext)
+        print(f'{label:10} {n:7} {w:6} {l:7} {p:12.2f} {en:7} {ew:7} {el:7} {ep:12.2f}')
+    header='Period     Entries   Wins  Losses      Net PnL   New N   New W   New L      New PnL'
+    if print_trades:
+        print('Date       Entry Side Setup                      Exit    Net PnL        MFE')
+        for day in days:
+            for r in sorted(base_map[day]+extra.get(day,[]),key=lambda r:r[0]):
+                print(f'{day} {r[0]} {r[1]:4} {r[2]:26} {r[5]} {r[3]:10.2f} {r[4]:10.2f}')
+    print('\nMONTHLY | INDEX POINTS (2-point charge included)')
+    print(header)
+    for m in sorted({d[:7] for d in days}):period(m,[d for d in days if d.startswith(m)])
+    print('\nYEARLY')
+    print(header)
+    for y in sorted({d[:4] for d in days}):period(y,[d for d in days if d.startswith(y)])
+    period('TOTAL',days)
+    print('Research only: 2023–2025 are model training years; 2026 rule selection was retrospective.')
+    print('No cached trades or backtest results; only the fitted model is cached.')
+
+
+def _model_fingerprint(paths):
+    import hashlib, sklearn, platform
+    h=hashlib.sha256()
+    h.update((sklearn.__version__+'|'+np.__version__+'|'+pd.__version__+'|'+platform.python_version()).encode())
+    # Model invalidates automatically when strategy/engine or training CSV bytes change.
+    inputs=[Path(__file__)]+paths[:3]+sorted(x for x in (Path(__file__).parent/'_engine').rglob('*') if x.is_file() and '__pycache__' not in x.parts and x.suffix!='.pyc')
+    for f in inputs:h.update(f.name.encode());h.update(f.read_bytes())
+    return h.hexdigest()
+
+def _replay_batch(tasks,paths,workers):
+    data_map={};base_map={};ict_by_year={};details=[]
+    if not tasks:return data_map,base_map,ict_by_year,details
+    selected={t[0] for t in tasks}
+    groups={y:{d for d in selected if d.startswith(y)} for y in {d[:4] for d in selected}}
+    print('Fresh pullback sessions:',len(tasks),flush=True)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        ifutures=[pool.submit(_ict_from_csv,p,groups[p.stem.split('_')[1]]) for p in paths if p.stem.split('_')[1] in groups]
+        futures=[pool.submit(_prepare_combined,t) for t in tasks]
+        for i,f in enumerate(as_completed(futures),1):
+            day,d,rows,full=f.result();data_map[day]=d;base_map[day]=rows;details.extend(full)
+            if i%25==0 or i==len(futures):print(f'Processed {i}/{len(futures)} pullback sessions',flush=True)
+        for f in ifutures:
+            y,r=f.result();ict_by_year[y]=r
+            print('ICT V38',y,'filled trades in selected sessions:',len(r),flush=True)
+    return data_map,base_map,ict_by_year,details
+
+def _old_style_combined(base_map,extra,details,days,show_entries=False):
+    frame=pd.DataFrame([r for r in details if r['date'] in days],columns=None)
+    if frame.empty:frame=pd.DataFrame(columns=RESULT_COLUMNS)
+    for col in RESULT_COLUMNS:
+        if col not in frame:frame[col]=np.nan
+    frame=frame.sort_values(['date','entry_time'],kind='stable')
+    print_report(frame,sorted(days),show_entries or len(days)==1)
+    print('\nADDITIONAL ICT ENTRY IMPACT')
+    dd={d:base_map[d] for d in days}
+    _print_combined(dd,extra)
+    print('ICT MFE/MAE are measured over the actual trade; target-bar MAE is conservative.')
+    print('Original rule-ablation tables are not recalculated for the combined strategy.')
+
+def combined_main():
+    import argparse, datetime, joblib, tempfile
+    parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
+    parser.add_argument('--workers',type=int,default=4)
+    parser.add_argument('--year',type=int,choices=[2023,2024,2025,2026])
+    parser.add_argument('--month',type=int,choices=range(1,13))
+    parser.add_argument('--date','--day',dest='date')
+    parser.add_argument('--print-trades','--print-entries',action='store_true')
+    parser.add_argument('--data-dir',type=Path,default=ROOT/'data')
+    parser.add_argument('--train-model',action='store_true',help='Fit 2023–2025 model and save it; no report')
+    parser.add_argument('--retrain',action='store_true',help='Ignore cached model and retrain')
+    a=parser.parse_args()
+    if a.workers<1:parser.error('--workers must be positive')
+    if a.date:
+        try: day=datetime.date.fromisoformat(a.date)
+        except ValueError:parser.error('--date must be YYYY-MM-DD')
+        if a.date!=day.isoformat():parser.error('--date must be YYYY-MM-DD')
+        if a.year and a.year!=day.year or a.month and a.month!=day.month:parser.error('Conflicting date filter')
+        if not 2023<=day.year<=2026:parser.error('Year must be 2023–2026')
+        a.year=day.year;a.month=day.month
+    if a.month and not a.year:parser.error('--month requires --year')
+    paths=[a.data_dir/f'NIFTY_{y}_1min.csv' for y in range(2023,2027)]
+    for path in paths:
+        if not path.is_file():parser.error(f'Missing required file: {path}')
+    tasks,excluded=sessions(paths)
+    def chosen(t):
+        d=t[0]
+        return (not a.date or d==a.date) and (not a.year or d.startswith(str(a.year))) and (not a.month or int(d[5:7])==a.month)
+    selected=[t for t in tasks if chosen(t)]
+    if not selected and not a.train_model:parser.error('No complete regular sessions in selected date range')
+    fingerprint=_model_fingerprint(paths)
+    cache=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
+    bundle=None
+    if cache.exists() and not (a.retrain or a.train_model):
+        try:
+            payload=joblib.load(cache)
+            if payload.get('fingerprint')==fingerprint:bundle=payload['bundle']
+        except Exception as exc:print('Model cache unreadable; retraining:',exc)
+    print('EXPERIMENTAL | historical research | in-sample training years 2023–2025',flush=True)
+    print('Requested report sessions:',len(selected),'Excluded invalid sessions:',excluded,flush=True)
+    if bundle is None:
+        print('One-time training required: 2023–2025 (model only will be cached).',flush=True)
+        selected_days={t[0] for t in selected} if not a.train_model else set()
+        batch=[t for t in tasks if t[0]<'2026' or t[0] in selected_days]
+        data_map,base_map,ict,details=_replay_batch(batch,paths,a.workers)
+        records=_quality_records(data_map,base_map,ict)
+        bundle=_fit_quality(records)
+        # Atomic write: local trusted model artifact, not a cached trade list.
+        fd,tmp=tempfile.mkstemp(prefix=cache.stem,suffix='.tmp',dir=cache.parent)
+        os.close(fd)
+        try:
+            joblib.dump({'fingerprint':fingerprint,'bundle':bundle},tmp)
+            os.replace(tmp,cache)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+        print('Saved trained model:',cache.name,'Training candidates:',bundle[2],'Threshold:',bundle[1],flush=True)
+        if a.train_model:return
+    else:
+        print('Loaded trained model; only requested sessions will be replayed.',flush=True)
+        data_map,base_map,ict,details=_replay_batch(selected,paths,a.workers)
+        records=_quality_records(data_map,base_map,ict)
+    days={t[0] for t in selected}
+    records=[r for r in records if r[0] in days]
+    extra,ict_details=_apply_quality(records,base_map,data_map,bundle)
+    _old_style_combined(base_map,extra,details+ict_details,days,a.print_trades)
+
+if __name__=='__main__':
+    combined_main()
