@@ -1,4 +1,3 @@
-/start_mux.sh
 /.venv/
 live/nifty_fetch/*.xlsx
 !live/nifty_fetch/seed_nifty_2026_dec_1min.xlsx

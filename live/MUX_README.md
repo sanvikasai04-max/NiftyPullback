@@ -4,11 +4,11 @@ This launcher needs no other project folder. Keep the existing `data/` folder
 when copying this workspace to the server. Its December 2026 workbook seeds
 the private live workbook; future months are fetched from Dhan.
 
-The root `start_mux.sh` contains this workspace's Telegram and Dhan IDs and
-tokens. It is ignored by Git because it contains credentials. Copy it securely
-to the server with the workspace; a Git checkout alone does not transfer it.
-Update its token assignment when Dhan rotates the token. Startup never asks
-for credentials.
+The root `start_mux.sh` is tracked without credentials because this repository
+is public. Fill in the Dhan and Telegram assignments in that same file on the
+server before starting. Keep your local token values out of Git when updating
+the script. Update the token assignment when Dhan rotates the token. Startup
+never asks for credentials.
 
 On Debian/Ubuntu, set up the project's Python environment once. The launcher
 uses `.venv/bin/python` for both workers when it is present, even if an older
