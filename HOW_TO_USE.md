@@ -75,6 +75,13 @@ python -B backtest/backtest.py --date 2026-12-07 --workers 1 --print-entries --n
 
 Monthly and yearly runs print the actual filled trade table only when `--print-trades` (or its alias `--print-entries`) is supplied. A one-day run prints it automatically. For a one-day run, use `--date YYYY-MM-DD`. Run these commands from `NIFTY_SMC56_FINAL_Workspace_15591/NIFTY_Terminal_Workspace`.
 
+For a completed day not yet present in `data/NIFTY_2026_1min.csv`, the dated
+command reads `data/nifty_2026_dec_1min.xlsx` (or the matching month in
+`live/nifty_fetch/`) automatically. It requires all 375 regular candles from
+09:15 through 15:29, reads the workbook without editing it, and keeps the
+historical CSV unchanged. Use `--live-workbook PATH` to select a specific
+completed monthly workbook.
+
 The validated December command (`python -B backtest/backtest.py --year 2026 --month 12`) should end with:
 
 ```

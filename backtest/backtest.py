@@ -3327,8 +3327,12 @@ def _replay_prepared(day,d,p,rows):
     return day,d,[(r['entry_time'],r['side'],r['setup'],float(r['net']),float(r['mfe']),r['exit_time'],
                    float(r.get('mfe_before_original_sl',r['mfe']))) for r in tr], tr
 
-def _ict_from_csv(path,selected=None):
+def _ict_from_csv(path,selected=None,day_overlay=None):
     source=pd.read_csv(path,parse_dates=['datetime'])
+    if day_overlay is not None:
+        overlay_day=day_overlay.datetime.dt.date.iloc[0]
+        source=source[source.datetime.dt.date!=overlay_day]
+        source=pd.concat([source,day_overlay],ignore_index=True)
     source=source[source.datetime.dt.strftime('%H:%M')<'15:30']
     days=[]
     for day,g in source.groupby(source.datetime.dt.date):
@@ -3475,14 +3479,16 @@ def _model_fingerprint(paths,old_script=None):
         h.update((old_script if old_script is not None and f==Path(__file__) else f).read_bytes())
     return h.hexdigest()
 
-def _replay_batch(tasks,paths,workers):
+def _replay_batch(tasks,paths,workers,day_overlay=None):
     data_map={};base_map={};ict_by_year={};details=[]
     if not tasks:return data_map,base_map,ict_by_year,details
     selected={t[0] for t in tasks}
     groups={y:{d for d in selected if d.startswith(y)} for y in {d[:4] for d in selected}}
     print('Fresh pullback sessions:',len(tasks),flush=True)
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        ifutures=[pool.submit(_ict_from_csv,p,groups[p.stem.split('_')[1]]) for p in paths if p.stem.split('_')[1] in groups]
+        ifutures=[pool.submit(_ict_from_csv,p,groups[p.stem.split('_')[1]],
+                              day_overlay if day_overlay is not None and p.stem.split('_')[1]==str(day_overlay.datetime.dt.year.iloc[0]) else None)
+                  for p in paths if p.stem.split('_')[1] in groups]
         futures=[pool.submit(_prepare_combined,t) for t in tasks]
         for i,f in enumerate(as_completed(futures),1):
             day,d,rows,full=f.result();data_map[day]=d;base_map[day]=rows;details.extend(full)
@@ -3505,6 +3511,29 @@ def _old_style_combined(base_map,extra,details,days,show_entries=False):
     print('ICT MFE/MAE are measured over the actual trade; target-bar MAE is conservative.')
     print('Original rule-ablation tables are not recalculated for the combined strategy.')
 
+def _complete_day_from_workbook(day,data_dir,explicit=None):
+    """Read one completed date without modifying the monthly Excel or yearly CSV."""
+    import calendar
+    label=f'nifty_{day.year}_{calendar.month_abbr[day.month].lower()}_1min.xlsx'
+    candidates=[Path(explicit)] if explicit else [data_dir/label,ROOT/'live/nifty_fetch'/label]
+    incomplete=[]
+    for path in candidates:
+        if not path.is_file():continue
+        frame=pd.read_excel(path,sheet_name='1min',engine='openpyxl')
+        frame.columns=frame.columns.astype(str).str.strip().str.lower()
+        if not {'datetime',*OHLC}.issubset(frame.columns):raise ValueError(f'Workbook lacks NIFTY OHLC: {path}')
+        frame=frame[['datetime',*OHLC]].copy()
+        frame['datetime']=pd.to_datetime(frame.datetime,format='mixed',dayfirst=True,errors='raise')
+        frame=frame[frame.datetime.dt.date==day].sort_values('datetime').reset_index(drop=True)
+        labels=frame.datetime.dt.strftime('%H:%M').tolist()
+        if labels==EXPECTED and np.isfinite(frame[OHLC].to_numpy(float)).all():
+            return frame,path
+        missing=sorted(set(EXPECTED)-set(labels))
+        incomplete.append(f'{path}: {len(frame)}/375 minutes; first missing {missing[:5]}')
+    if explicit:
+        raise ValueError('No complete regular session in workbook: '+('; '.join(incomplete) or str(explicit)))
+    return None,incomplete
+
 def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
@@ -3514,6 +3543,7 @@ def combined_main():
     parser.add_argument('--date','--day',dest='date')
     parser.add_argument('--print-trades','--print-entries',action='store_true')
     parser.add_argument('--data-dir',type=Path,default=ROOT/'data')
+    parser.add_argument('--live-workbook',type=Path,help='Completed one-day NIFTY Excel source for --date')
     parser.add_argument('--train-model',action='store_true',help='Fit 2023–2025 model and save it; no report')
     parser.add_argument('--retrain',action='store_true',help='Ignore cached model and retrain')
     a=parser.parse_args()
@@ -3529,7 +3559,19 @@ def combined_main():
     paths=[a.data_dir/f'NIFTY_{y}_1min.csv' for y in range(2023,2027)]
     for path in paths:
         if not path.is_file():parser.error(f'Missing required file: {path}')
-    tasks,excluded=sessions(paths)
+    day_overlay=None
+    if a.live_workbook and not a.date:parser.error('--live-workbook requires --date')
+    if a.date:
+        try:day_overlay,source=_complete_day_from_workbook(day,a.data_dir,a.live_workbook)
+        except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
+        if day_overlay is not None:
+            print('Selected completed NIFTY workbook:',source,flush=True)
+            raw=pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True)
+            raw=raw[pd.to_datetime(raw.datetime,format='mixed').dt.date!=day]
+            raw=pd.concat([raw,day_overlay],ignore_index=True)
+            tasks,excluded=sessions(paths,raw=raw)
+        else:tasks,excluded=sessions(paths)
+    else:tasks,excluded=sessions(paths)
     def chosen(t):
         d=t[0]
         return (not a.date or d==a.date) and (not a.year or d.startswith(str(a.year))) and (not a.month or int(d[5:7])==a.month)
@@ -3538,7 +3580,10 @@ def combined_main():
     fingerprint=_model_fingerprint(paths)
     cache=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
     bundle=None
-    if cache.exists() and not (a.retrain or a.train_model):
+    if day_overlay is not None and not (a.retrain or a.train_model):
+        bundle=_load_live_quality_model()
+        print('Using trusted live ICT quality model for workbook date.',flush=True)
+    elif cache.exists() and not (a.retrain or a.train_model):
         try:
             payload=joblib.load(cache)
             if payload.get('fingerprint')==fingerprint:bundle=payload['bundle']
@@ -3556,7 +3601,7 @@ def combined_main():
         print('One-time training required: 2023–2025 (model only will be cached).',flush=True)
         selected_days={t[0] for t in selected} if not a.train_model else set()
         batch=[t for t in tasks if t[0]<'2026' or t[0] in selected_days]
-        data_map,base_map,ict,details=_replay_batch(batch,paths,a.workers)
+        data_map,base_map,ict,details=_replay_batch(batch,paths,a.workers,day_overlay)
         records=_quality_records(data_map,base_map,ict)
         bundle=_fit_quality(records)
         # Atomic write: local trusted model artifact, not a cached trade list.
@@ -3571,7 +3616,7 @@ def combined_main():
         if a.train_model:return
     else:
         print('Loaded trained model; only requested sessions will be replayed.',flush=True)
-        data_map,base_map,ict,details=_replay_batch(selected,paths,a.workers)
+        data_map,base_map,ict,details=_replay_batch(selected,paths,a.workers,day_overlay)
         records=_quality_records(data_map,base_map,ict)
     days={t[0] for t in selected}
     records=[r for r in records if r[0] in days]
