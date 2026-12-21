@@ -3539,7 +3539,135 @@ def _pqs_live_filter(day,d,base,audit,pos,context):
 
 # ---- End PQS V3 ----
 
-def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None):
+
+# ---- CORE7 | experimental price-action veto AFTER PQS V3 ----
+# Exact seven-rule threshold-stable research subset; not independent validation.
+# Only ordinary CORE trades, not CORE_PB2_BOS, OPEN, continuation or ICT.
+# All accepted trades retain their original fill, SL, MFE, exit and PnL.
+# A rejected signal remains reserved in the unchanged shadow scheduler.
+# Default ON for backtest comparisons. Live remains OFF until explicitly opted in.
+CORE7_BACKTEST_ENABLED = True
+CORE7_LIVE_ENABLED = False
+
+def _core7_regular_core(row):
+    return (row.get('setup') == 'CORE'
+            and not row.get('continuation_type')
+            and not row.get('post_bos_pb2', False))
+
+def _core7_rule_hits(d, row, previous=None):
+    """Return causal CORE7 rule names from completed pre-entry bars only.
+
+    A = average high-low range of the last ten completed 1m candles
+    (minimum .01), not true-range ATR. External sweep features reuse
+    dayfeatures() with its original internal normalization and confirmed pivots.
+    Missing structural evidence cannot trigger a veto.
+    """
+    if not _core7_regular_core(row):
+        return ()
+    o,h,l,c,t,ix=d
+    j=ix.get(row.get('entry_time'))
+    sig=ix.get(row.get('signal_time'))
+    ref=ix.get(row.get('reference'))
+    if j is None or sig is None or ref is None or j<1 or not 0<=ref<=sig<j:
+        return ()
+    i=j-1
+    side=row.get('side')
+    if side not in ('CE','PE'):
+        return ()
+    s=1 if side=='CE' else -1
+    # Physically truncate to completed bars: no entry-bar or future OHLC.
+    O=s*o[:j]; C=s*c[:j]
+    H=h[:j] if s==1 else -l[:j]
+    L=l[:j] if s==1 else -h[:j]
+    a=max(.01,float(np.mean(H[max(0,j-10):j]-L[max(0,j-10):j])))
+    pdhl=tuple(previous[:2]) if previous is not None else None
+    pre=(o[:j],h[:j],l[:j],c[:j],t[:j],{tt:k for k,tt in enumerate(t[:j])})
+    probe=dict(qualified=True,side=side,setup='CORE',signal_time=row['signal_time'],A=a)
+    ext=dayfeatures(pre,pdhl,s,{i}).get(i,{})
+    probe['external']=ext
+    features(pre,[probe],pdhl)
+    st=structural(probe,pre,pdhl)
+    f={'confirm_break':(C[i]-H[ref])/a,
+       'mom60':(C[i]-O[max(0,j-60)])/a,
+       'up3':float(np.mean(C[max(0,j-3):j]>O[max(0,j-3):j]))}
+    for step in (5,15):
+        n=j//step
+        if n<1:continue
+        hh=H[:n*step].reshape(n,step).max(axis=1)
+        ll=L[:n*step].reshape(n,step).min(axis=1)
+        cc=C[step-1:n*step:step];oo=O[:n*step:step]
+        f['htfbody'+str(step)]=(cc[-1]-oo[-1])/max(.01,hh[-1]-ll[-1])
+        f['htfmom'+str(step)]=(cc[-1]-oo[max(0,n-3)])/a
+    f.update({'smc_'+k:v for k,v in ext.items()})
+    f.update({'str_'+k:v for k,v in st.items()})
+    # Thresholds are intentionally unrounded to reproduce the research subset.
+    rules=(
+        ('CORE7_R1',('htfbody5','>',0.7564903286556314),('smc_oppsweepage8','<=',13.0)),
+        ('CORE7_R2',('confirm_break','>',0.3593824781555653),('str_compression8','<=',0.051698230635702405)),
+        ('CORE7_R3',('smc_bosroom5','<=',-3.197026022304919),('smc_oppsweepage5','<=',3.0)),
+        ('CORE7_R4',('mom60','<=',0.0020184006500986312),('smc_room30','<=',-0.5569492067436941)),
+        ('CORE7_R5',('up3','<=',0.3333333333333333),('smc_pdroom','<=',-3.2847861881763656)),
+        ('CORE7_R6',('htfmom5','>',4.311671557605979),('smc_bosroom2','>',-2.609999460413732)),
+        ('CORE7_R7',('htfbody15','<=',0.17312267138321671),('str_compression8','<=',0.0915433230944438)),
+    )
+    def matches_condition(condition):
+        key,op,level=condition
+        value=f.get(key,np.nan)
+        return bool(np.isfinite(value) and (value>level if op=='>' else value<=level))
+    return tuple(name for name,*conds in rules if all(matches_condition(x) for x in conds))
+
+def _core7_report_filter(actual, actual_details, data_map, previous_map, days, enabled=True):
+    """Apply only to trades surviving PQS; do not alter primary/ICT replay."""
+    if not enabled:
+        return actual,actual_details,{},[]
+    blocked={};removed=[]
+    for row in actual_details:
+        day=row['date']
+        if day not in days or not _core7_regular_core(row):
+            continue
+        hits=_core7_rule_hits(data_map[day],row,previous_map.get(day))
+        if hits:
+            key=(day,*_pqs_key(row))
+            blocked[key]=hits
+            removed.append(row)
+    filtered={day:[r for r in actual[day] if (day,*r[:3]) not in blocked] for day in actual}
+    kept=[r for r in actual_details if (r['date'],*_pqs_key(r)) not in blocked]
+    actual_blocked=sum(len(actual[d])-len(filtered[d]) for d in filtered)
+    if actual_blocked!=len(blocked) or len(removed)!=len(blocked):
+        raise RuntimeError('CORE7 detailed/summary key mismatch: refusing inconsistent report')
+    return filtered,kept,blocked,removed
+
+def _core7_print_report(blocked,removed,enabled):
+    if not enabled:
+        print('CORE7 | OFF (original PQS V3 baseline)',flush=True)
+        return
+    print('CORE7 | ON | post-PQS fixed-schedule research; no additional ML',flush=True)
+    print('CORE7 | blocked ordinary CORE:',len(removed),
+          'W:',sum(r['net']>0 for r in removed),
+          'L:',sum(r['net']<0 for r in removed),
+          'fixed-schedule net delta:',round(-sum(r['net'] for r in removed),2),flush=True)
+    for k in range(1,8):
+        name='CORE7_R'+str(k)
+        rows=[r for r in removed if name in blocked[(r['date'],*_pqs_key(r))]]
+        print(name,'matched:',len(rows),'W:',sum(r['net']>0 for r in rows),
+              'L:',sum(r['net']<0 for r in rows),'points avoided:',round(-sum(r['net'] for r in rows),2))
+    print('Individual rule counts overlap; the CORE7 total counts each trade once.',flush=True)
+    print('CORE7 thresholds selected retrospectively on 2023–2026; not independently validated.',flush=True)
+
+def _core7_live_filter(d,base,audit,pos,previous,enabled):
+    """Optional shared prefix hook; off by default while validating the backtest."""
+    if not enabled:
+        return base,audit,pos
+    rejected={_pqs_key(r) for r in base if _core7_rule_hits(d,r,previous)}
+    if pos and _core7_rule_hits(d,pos['row'],previous):
+        rejected.add(_pqs_key(pos['row']));pos=None
+    return ([r for r in base if _pqs_key(r) not in rejected],
+            [dict(r,decision='VIRTUAL_CORE7') if r['decision'] in ('ENTER','SWITCH') and _pqs_key(r) in rejected else r for r in audit],
+            pos)
+
+# ---- End CORE7 ----
+
+def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None):
     """Shared chronological prefix replay for SHADOW alerts. Last bar is observed open only.
     Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
     and one-position ICT scheduler without using the ICT trade's future outcome.
@@ -3552,7 +3680,10 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     base,audit,pos=replay(d,copy.deepcopy(sorted(rows+extra,key=lambda r:r['entry_time'])),le.CFG[2],
         make_cls(C['exit'],previous[:2] if previous else None),True,options,previous=previous,day=day)
     if pqs_context is None:pqs_context=_pqs_live_context(day)
-    if len(t)<32:return _pqs_live_filter(day,d,base,audit,pos,pqs_context)
+    core7_live=CORE7_LIVE_ENABLED if enable_core7 is None else bool(enable_core7)
+    if len(t)<32:
+        actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
+        return _core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
     if bundle is None:bundle=_load_live_quality_model()
     model,lim,n=bundle
     import contextlib,io,datetime
@@ -3582,6 +3713,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     # Gate primary reporting only AFTER the ICT simulator has seen the original
     # shadow reservations, exits and booked PnL. No added ICT slots.
     actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
+    actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
     return sorted(actual+details,key=lambda r:(r['exit_time'],r['entry_time'])),audit+entries,actual_pos or (open_state[0] if open_state else None)
 
 def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
@@ -3689,6 +3821,7 @@ def combined_main():
     parser.add_argument('--live-workbook',type=Path,help='Completed one-day NIFTY Excel source for --date')
     parser.add_argument('--train-model',action='store_true',help='Fit 2023–2025 model and save it; no report')
     parser.add_argument('--retrain',action='store_true',help='Ignore cached model and retrain')
+    parser.add_argument('--disable-core7',action='store_true',help='Compare original PQS V3 baseline (CORE7 OFF)')
     a=parser.parse_args()
     if a.workers<1:parser.error('--workers must be positive')
     if a.date:
@@ -3731,9 +3864,18 @@ def combined_main():
             payload=joblib.load(cache)
             if payload.get('fingerprint')==fingerprint:bundle=payload['bundle']
             else:
+                # CORE7 changes only post-PQS reporting. Migrate from the exact supplied source backup
+                # only when its full source SHA256 and original model fingerprint both match.
+                import hashlib
+                core7_backup=Path(__file__).parent/'backtest_before_core7.py'
+                if (core7_backup.is_file() and hashlib.sha256(core7_backup.read_bytes()).hexdigest()=='f110d9db9a96bbac33f5614d64ac46a4866ed9c4443a7737584b12bb506dcf37'
+                    and payload.get('fingerprint')==_model_fingerprint(paths,core7_backup)):
+                    bundle=payload['bundle']
+                    joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
+                    print('Migrated exact pre-CORE7 ICT model; no retraining.',flush=True)
                 # Users may preserve the precise prior backtest.py before this live-only update.
                 backup=Path(__file__).parent/'backtest_before_live.py'
-                if backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,backup):
+                if bundle is None and backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,backup):
                     bundle=payload['bundle']
                     joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
                     print('Migrated compatible model from verified previous script; no retraining.',flush=True)
@@ -3769,6 +3911,10 @@ def combined_main():
     removed=[r for d in days for r in base_map[d] if (d,*r[:3]) in blocked]
     print('PQS V3 | blocked primary trades:',len(removed),'W:',sum(r[3]>0 for r in removed),'L:',sum(r[3]<0 for r in removed),'fixed-schedule net delta:',round(-sum(r[3] for r in removed),2),flush=True)
     print('Original primary reservations and ICT unchanged; shadow PnL is not reported as actual.',flush=True)
+    core7_enabled=CORE7_BACKTEST_ENABLED and not a.disable_core7
+    previous_map={day:p for day,_,p in tasks}
+    actual,actual_details,core7_blocked,core7_removed=_core7_report_filter(actual,actual_details,data_map,previous_map,days,core7_enabled)
+    _core7_print_report(core7_blocked,core7_removed,core7_enabled)
     _old_style_combined(actual,extra,actual_details+ict_details,days,a.print_trades)
 
 if __name__=='__main__':
