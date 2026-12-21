@@ -3,7 +3,9 @@ No broker order placement. SMC56 historical parity is not live approval.
 Re-entry + new selective protection (R1) and ICT_SECOND_ENTRY_AFTER_WIN
 run by default through the shared backtest engine. Maximum two ICT entries/day,
 only one active position. No new runtime flags.
+PQS V3 fixed-schedule primary scoring enabled in shared backtest.py; do not trade blocked virtual positions.
 Existing INDstocks collector must supply completed bars and separately observed open.
+Keep yearly data CSVs current for prior-session volatility. Models through 2026Q4.
 """
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -19,6 +21,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backtest'))
 import backtest as engine
 IST=ZoneInfo('Asia/Kolkata')
+_ICT_BUNDLE=None
 
 def encode(obj):
     if hasattr(obj,'item'):return obj.item()
@@ -44,7 +47,11 @@ def decision(completed, opening, previous, profile=engine.PROFILE,options=engine
     if g.datetime.iloc[-1]+pd.Timedelta(minutes=1)!=ts:raise ValueError('Opening print must immediately follow last completed bar')
     snapshot={'datetime':ts,'open':price,'high':price,'low':price,'close':price}
     prefix=pd.concat([g[['datetime',*engine.OHLC]],pd.DataFrame([snapshot])],ignore_index=True)
-    trades,audit,pos=engine.run_live_session(ts.strftime('%Y-%m-%d'),prefix,previous,profile,options=options)
+    global _ICT_BUNDLE
+    day=ts.strftime('%Y-%m-%d')
+    if profile!= 'CORE' and len(prefix)>=32 and _ICT_BUNDLE is None:
+        _ICT_BUNDLE=engine._load_live_quality_model()
+    trades,audit,pos=engine.run_live_session(day,prefix,previous,profile,options=options,bundle=_ICT_BUNDLE)
     now=ts.strftime('%H:%M');actions=[]
     # Exit before entry at the same observed minute, consistent with research replay.
     for r in trades:
@@ -104,6 +111,7 @@ def telegram(text):
     except Exception:raise RuntimeError('Telegram send failed (credentials not logged)') from None
 
 def main():
+    global _ICT_BUNDLE
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--profile',choices=['CORE',engine.PROFILE],default=engine.PROFILE)
     p.add_argument('--replay-at',help='Offline historical minute, e.g. 2026-12-11T09:27:00')
@@ -121,6 +129,15 @@ def main():
     if not a.completed or not a.open_json:p.error('Use --replay-at or supply --completed and --open-json')
     if a.telegram and not a.watch:p.error('Telegram requires --watch (continuous de-duplication)')
     print('SHADOW ONLY; no broker orders. Historical research profile.',file=sys.stderr,flush=True)
+    # Warm model and previous-session context before minute-loop decisions.
+    # A failed context warm-up is retried at the next feed evaluation; no silent bypass.
+    if a.watch and a.profile!='CORE':
+        try:
+            _ICT_BUNDLE=engine._load_live_quality_model()
+            engine._pqs_models()
+            engine._pqs_live_context(datetime.now(IST).date().isoformat())
+        except (ValueError,OSError,KeyError,RuntimeError) as exc:
+            print('PQS startup context pending:',exc,file=sys.stderr,flush=True)
     seen=set();announced=set();last_error=None;last_minute=None
     def trade_key(event):
         return (event['date'],event['entry_time'],event['side'],event['setup'])
