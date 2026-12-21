@@ -1,7 +1,7 @@
 # Experimental NIFTY Pullback + ICT V38 replay, 2023–2026.
 # Requires the existing NIFTY_Terminal_Workspace/backtest/_engine/ and data/ CSVs.
-# The reported 30301.18 is an in-sample historical result, not a live-trading claim.
-# No cached trades, date-based winning entries or fitted model files are required.
+# Historical original: 30301.18 points, before ICT retry + R1. Not a live-trading claim.
+# No cached trades or date-based winning entries are used. A fitted local model is cached.
 # The model is retrained on 2023–2025; 2023–2025 metrics are in-sample.
 # Exact reference environment: numpy 2.3.5, pandas 2.2.3, scikit-learn 1.8.0.
 """One-lot NIFTY research replay. Install as backtest/backtest.py alongside
@@ -20,6 +20,10 @@ E1-E8 selective profit protection is enabled by default; E4-E8 protect a real
 exit without releasing the original scheduling slot prematurely.
 S7-S10 and refined Type 1/Type 2 continuation entries are enabled. S9-blocked
 first pullbacks are tracked virtually for Type 1, without counting virtual PnL.
+Re-entry + new selective protection: allow at most one additional ML-qualified ICT
+entry, on the original side after the first ICT has closed at a loss.
+R1: reject that retry only when within 3 minutes of exit, original MFE >=20,
+reclaim <50%, and directional BOS is absent. No C26/C11 or new CLI flags.
 All amounts are index points. The engine deducts 2 points per closed trade.
 
 Shared NIFTY signal and position engine. SMC56 reconstructed from archived source and feature snapshots. Historical research, not approved for live orders.
@@ -3018,7 +3022,7 @@ def _extra_work(task):
 import collections, itertools
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-def _ict_v38(D):
+def _ict_v38(D,entry_stream=False):
     S={}
     for day,a,t in D:
      o,h,l,c=a.T; ss={};
@@ -3097,8 +3101,8 @@ def _ict_v38(D):
     rrules=[(24,35,1,1,33.400000000001455,0.4181529924692778),(18,19,1,1,30.94999999999709,31.650000000001455),(18,30,-1,1,-4.400000000001455,43.35000000000218)]
     for j,z,sj,sz,v,u in rrules:cur={d:{i:s for i,s in cur[d].items() if i not in F[d] or not(F[d][i][j]*sj>=v and F[d][i][z]*sz>=u)} for d in cur}
 
-    def sim(rule, exitrule=None):
-     mode,w,n,release=rule; R=[]
+    def sim(rule, exitrule=None, entries_only=False):
+     mode,w,n,release=rule; R=[]; opened=[]
      for day,a,t in D:
       o,h,l,c=a.T; pos=None; locks={}; sig=cur[day]
       for i in range(30,len(a)-1):
@@ -3121,7 +3125,8 @@ def _ict_v38(D):
         s=sig[i]; lock=locks.get(s if n>0 else 0)
         if lock and lock[2]>=abs(n):continue
         e=o[i+1];pos=i+1,s,e,e-s*30,0
-     return R
+        if entries_only:opened.append((str(day),t[i+1],s,k,0.,0.))
+     return opened if entries_only else R
 
     rule=(50,30,-2,1); start=sim(rule); protected={x for x in start if x[4]>0}; dec={x for x in start if x[0][5:7]=='12'}; best=sum(x[4] for x in start)
     # test directional efficiency and range compression using completed bars
@@ -3221,7 +3226,7 @@ def _ict_v38(D):
     r=sim(rule)
     print("V37 winners missing:",len({x for x in base if x[4]>0}-set(r)))
     print("Protected months equal:",{x for x in base if x[0][5:7] in ("02","05","12")}=={x for x in r if x[0][5:7] in ("02","05","12")})
-    return r
+    return sim(rule,entries_only=True) if entry_stream else r
 
 def _score_features(d,s,i):
  o,h,l,c,t,ix=d;H,L,O,C=(h,l,o,c) if s==1 else (-l,-h,-o,-c)
@@ -3237,30 +3242,50 @@ def _score_features(d,s,i):
  f.extend([(cc[-1]-oo[-1])/A,(cc[-1]-cc[-4])/A,float(bos),float(trend),float(phase),float(C[i]>max(H[i-3:i]))])
  return np.array(f),risk,A,body,recl,bos,trend,phase
 
-def _idle_run(day,cfg,base_map,data_map,signals,details=None):
+ICT_RETRY_SETUP = 'Re-entry + new selective protection'
+
+def _idle_run(day,cfg,base_map,data_map,signals,details=None,prefix=False,open_state=None,entry_audit=None,same_direction_retry=False):
  risk,target,activate,gap,limit,filtername=cfg
  b=base_map[day];o,h,l,c,t,ix=data_map[day];N=len(t)
  busy=np.zeros(N,dtype=bool);starts=set();baseline_net=np.zeros(N)
  for r in b:
   j,k=ix[r[0]],ix[r[5]];busy[j:k+1]=True;starts.add(j);baseline_net[k+1:]+=r[3]
- entries={}
+ entries={};entry_context={}
  for i,s,body,reclaim,bos,trend,phase,rs,f in signals:
   ok={'all':True,'body40':body>=.4,'body60':body>=.6,'trend':trend,'bos':bos,'phase':phase,'reclaim':body>=.4 and reclaim>=.5,'compress':phase and body>=.4,'momentum':f[10]>0 and body>=.3,'room':f[12]>=2 and body>=.3}[filtername]
-  if ok:entries[i]=s
+  if ok:entries[i]=s;entry_context[i]=(reclaim,bos)
  r=[];pos=None;booked=0;count=0
  # only advance through signal event bars and active trades
  if not entries:return []
- for i in range(min(entries),min(N,ix['15:10']+1)):
+ for i in range(min(entries),min(N,ix.get('15:10',N-1)+1)):
   if pos is None:
-   if i not in entries or busy[i] or baseline_net[i]>=100 or baseline_net[i]+booked>=100 or count>=limit:continue
+   if i not in entries or busy[i] or baseline_net[i]>=100 or baseline_net[i]+booked>=100:continue
+   retry=count>=limit
+   if retry:
+    if not (same_direction_retry and limit==1 and count==1 and r and r[0][3]<0
+            and entries[i]==(1 if r[0][1]=='CE' else -1)):continue
+    # R1 only affects the second ICT trade, using the first closed trade
+    # and the completed signal candle. A veto does not consume the retry.
+    reclaim,bos=entry_context[i]
+    if i-ix[r[0][5]]<=3 and r[0][4]>=20 and reclaim<.5 and not bos:continue
+   setup=ICT_RETRY_SETUP if retry else 'ICT_IDLE'
    s=entries[i];e=o[i];pos=(i,s,e,e-s*risk,0.);count+=1;mae=0.
+   if entry_audit is not None:
+    entry_audit.append(dict(date=day,setup=setup,side='CE' if s==1 else 'PE',pullback=1,
+       reference=t[i-1],signal_time=t[i-1],entry_time=t[i],entry=float(e),sl=float(e-s*risk),decision='ENTER'))
   j,s,e,stop,mfe=pos
   adv=l[i] if s==1 else h[i];fav=h[i] if s==1 else l[i]
   reason=None;px=None
   # New baseline order takes precedence at the open (no information from this candle).
   if i in starts and i!=j:reason='BASE_PRIORITY';px=o[i]
-  elif i==ix['15:10']:reason='EOD';px=o[i]
+  elif t[i]>='15:10':reason='EOD';px=o[i]
   elif s*(o[i]-stop)<=0:reason='GAP_SL';px=o[i]
+  elif prefix and i==N-1:
+   if open_state is not None:
+    open_state.append(dict(row=dict(date=day,setup=setup,side='CE' if s==1 else 'PE',pullback=1,
+      reference=t[j-1],signal_time=t[j-1],entry_time=t[j],entry=float(e),sl=float(e-s*risk)),
+      stop=float(stop),stop_reason='SL',peak=float(mfe),mae=float(mae)))
+   break
   elif s*(adv-stop)<=0:reason='SL';px=stop
   elif target and s*(fav-e)>=target:reason='TARGET';px=e+s*target;mfe=max(mfe,target)
   else:
@@ -3269,12 +3294,12 @@ def _idle_run(day,cfg,base_map,data_map,signals,details=None):
    if activate and mfe>=activate:
     stop=s*max(s*stop,s*e+mfe-gap)
    pos=(j,s,e,stop,mfe);continue
-  pnl=round(s*(px-e)-2,2);booked+=pnl;r.append((t[j],'CE' if s==1 else 'PE','ICT_IDLE',pnl,round(mfe,2),t[i],reason));pos=None
+  pnl=round(s*(px-e)-2,2);booked+=pnl;r.append((t[j],'CE' if s==1 else 'PE',setup,pnl,round(mfe,2),t[i],reason));pos=None
   if details is not None:
    # For open exits do not count the rest of the exit candle. For an
    # intrabar target, adverse wick ordering is unknown; use conservative MAE.
    adverse=s*(e-px) if reason!='TARGET' else s*(e-adv)
-   details.append(dict(date=day,setup='ICT_IDLE',side='CE' if s==1 else 'PE',
+   details.append(dict(date=day,setup=setup,side='CE' if s==1 else 'PE',
         pullback=1,reference=t[j-1],signal_time=t[j-1],entry_time=t[j],
         entry=float(e),sl=float(e-s*risk),exit_time=t[i],exit_price=float(px),
         reason=reason,net=float(pnl),mfe=round(float(mfe),2),
@@ -3346,9 +3371,62 @@ def _apply_quality(records,base_map,data_map,bundle):
     for (d,rec,_,_),sc in zip(records,score):
         if sc>=lim:sel[d].append(rec)
     details=[]
-    extra={d:_idle_run(d,cfg,base_map,data_map,rr,details) for d,rr in sel.items()}
+    extra={d:_idle_run(d,cfg,base_map,data_map,rr,details,same_direction_retry=True) for d,rr in sel.items()}
     print('Training candidates:',n,'Quality threshold:',float(lim),flush=True)
     return extra,details
+
+def _load_live_quality_model():
+    """Read only the trusted model produced locally by --train-model. No fitting during monitoring."""
+    import joblib
+    path=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
+    if not path.is_file():raise ValueError('ICT model missing; copy your own trained model or run backtest --train-model once')
+    try:
+        payload=joblib.load(path);model,threshold,n=payload['bundle']
+    except Exception as exc:raise ValueError('Cannot load trusted ICT model: '+str(exc)) from exc
+    if getattr(model,'n_features_in_',None)!=54 or not np.isfinite(threshold) or not 0<=threshold<=1:
+        raise ValueError('ICT model is incompatible with the 30301 feature schema')
+    return model,float(threshold),int(n)
+
+def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None):
+    """Shared chronological prefix replay for SHADOW alerts. Last bar is observed open only.
+    Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
+    and one-position ICT scheduler without using the ICT trade's future outcome.
+    """
+    if profile=='CORE':
+        return run_session(day,g,previous,profile,prefix=True,options=options)
+    d,rows=prepare_candidates(day,g,previous,profile,options)
+    o,h,l,c,t,ix=d
+    extra=_extra_work((day,d,previous,rows,None))
+    base,audit,pos=replay(d,copy.deepcopy(sorted(rows+extra,key=lambda r:r['entry_time'])),le.CFG[2],
+        make_cls(C['exit'],previous[:2] if previous else None),True,options,previous=previous,day=day)
+    if len(t)<32:return base,audit,pos
+    if bundle is None:bundle=_load_live_quality_model()
+    model,lim,n=bundle
+    import contextlib,io,datetime
+    with contextlib.redirect_stdout(io.StringIO()):
+        signals=_ict_v38([(datetime.date.fromisoformat(day),np.column_stack([o,h,l,c]),t)],entry_stream=True)
+    records=[];scores=[]
+    for _,tt,sign,_,_,_ in signals:
+        if tt>'14:30' or tt not in ix or ix[tt]-1<30:continue
+        i=ix[tt]-1
+        f,risk,a,body,reclaim,bos,trend,phase=_score_features(d,sign,i)
+        rec=(i+1,sign,body,reclaim,bos,trend,phase,risk,f)
+        prior=[r for r in base if r['exit_time']<tt]
+        features=np.r_[rec[-1],len(prior),sum(r['net'] for r in prior)/100,sum(r['net']>0 for r in prior)]
+        records.append(rec);scores.append(features)
+    selected=[]
+    if scores:
+        selected=[rec for rec,score in zip(records,model.predict_proba(scores)[:,1]) if score>=lim]
+    compact=[(r['entry_time'],r['side'],r['setup'],float(r['net']),float(r['mfe']),r['exit_time']) for r in base]
+    # Active baseline reserves the position through current observed open.
+    if pos:
+        row=pos['row']
+        compact.append((row['entry_time'],row['side'],row['setup'],0.,0.,t[-1]))
+    details=[];open_state=[];entries=[]
+    _idle_run(day,(30,60,50,70,1,'all'),{day:compact},{day:d},selected,
+              details,prefix=True,open_state=open_state,entry_audit=entries,same_direction_retry=True)
+    if pos and open_state:raise RuntimeError('Combined shadow position overlap')
+    return sorted(base+details,key=lambda r:(r['exit_time'],r['entry_time'])),audit+entries,pos or (open_state[0] if open_state else None)
 
 def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
     days=[d for d in sorted(base_map) if (not year or d.startswith(str(year))) and
@@ -3377,13 +3455,15 @@ def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
     print('No cached trades or backtest results; only the fitted model is cached.')
 
 
-def _model_fingerprint(paths):
+def _model_fingerprint(paths,old_script=None):
     import hashlib, sklearn, platform
     h=hashlib.sha256()
     h.update((sklearn.__version__+'|'+np.__version__+'|'+pd.__version__+'|'+platform.python_version()).encode())
     # Model invalidates automatically when strategy/engine or training CSV bytes change.
     inputs=[Path(__file__)]+paths[:3]+sorted(x for x in (Path(__file__).parent/'_engine').rglob('*') if x.is_file() and '__pycache__' not in x.parts and x.suffix!='.pyc')
-    for f in inputs:h.update(f.name.encode());h.update(f.read_bytes())
+    for f in inputs:
+        h.update(f.name.encode())
+        h.update((old_script if old_script is not None and f==Path(__file__) else f).read_bytes())
     return h.hexdigest()
 
 def _replay_batch(tasks,paths,workers):
@@ -3453,6 +3533,13 @@ def combined_main():
         try:
             payload=joblib.load(cache)
             if payload.get('fingerprint')==fingerprint:bundle=payload['bundle']
+            else:
+                # Users may preserve the precise prior backtest.py before this live-only update.
+                backup=Path(__file__).parent/'backtest_before_live.py'
+                if backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,backup):
+                    bundle=payload['bundle']
+                    joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
+                    print('Migrated compatible model from verified previous script; no retraining.',flush=True)
         except Exception as exc:print('Model cache unreadable; retraining:',exc)
     print('EXPERIMENTAL | historical research | in-sample training years 2023–2025',flush=True)
     print('Requested report sessions:',len(selected),'Excluded invalid sessions:',excluded,flush=True)
