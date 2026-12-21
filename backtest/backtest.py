@@ -24,6 +24,9 @@ Re-entry + new selective protection: allow at most one additional ML-qualified I
 entry, on the original side after the first ICT has closed at a loss.
 R1: reject that retry only when within 3 minutes of exit, original MFE >=20,
 reclaim <50%, and directional BOS is absent. No C26/C11 or new CLI flags.
+ICT_SECOND_ENTRY_AFTER_WIN: one additional ML-qualified ICT entry in either
+direction after the first ICT trade closes profitably. Total maximum two ICT
+entries per day, never simultaneous; daily cap and baseline priority unchanged.
 All amounts are index points. The engine deducts 2 points per closed trade.
 
 Shared NIFTY signal and position engine. SMC56 reconstructed from archived source and feature snapshots. Historical research, not approved for live orders.
@@ -3243,8 +3246,9 @@ def _score_features(d,s,i):
  return np.array(f),risk,A,body,recl,bos,trend,phase
 
 ICT_RETRY_SETUP = 'Re-entry + new selective protection'
+ICT_SECOND_WIN_SETUP = 'ICT_SECOND_ENTRY_AFTER_WIN'
 
-def _idle_run(day,cfg,base_map,data_map,signals,details=None,prefix=False,open_state=None,entry_audit=None,same_direction_retry=False):
+def _idle_run(day,cfg,base_map,data_map,signals,details=None,prefix=False,open_state=None,entry_audit=None,same_direction_retry=False,second_after_win=False):
  risk,target,activate,gap,limit,filtername=cfg
  b=base_map[day];o,h,l,c,t,ix=data_map[day];N=len(t)
  busy=np.zeros(N,dtype=bool);starts=set();baseline_net=np.zeros(N)
@@ -3260,15 +3264,20 @@ def _idle_run(day,cfg,base_map,data_map,signals,details=None,prefix=False,open_s
  for i in range(min(entries),min(N,ix.get('15:10',N-1)+1)):
   if pos is None:
    if i not in entries or busy[i] or baseline_net[i]>=100 or baseline_net[i]+booked>=100:continue
-   retry=count>=limit
-   if retry:
-    if not (same_direction_retry and limit==1 and count==1 and r and r[0][3]<0
-            and entries[i]==(1 if r[0][1]=='CE' else -1)):continue
-    # R1 only affects the second ICT trade, using the first closed trade
-    # and the completed signal candle. A veto does not consume the retry.
-    reclaim,bos=entry_context[i]
-    if i-ix[r[0][5]]<=3 and r[0][4]>=20 and reclaim<.5 and not bos:continue
-   setup=ICT_RETRY_SETUP if retry else 'ICT_IDLE'
+   setup='ICT_IDLE'
+   if count>=limit:
+    # Only a single second entry is possible. Preserve the original
+    # loss-only retry and R1 conditions exactly. A winning first trade
+    # permits the next independently ML-qualified signal in either direction.
+    if not (limit==1 and count==1 and r):continue
+    first=r[0]
+    if first[3]>0 and second_after_win:
+     setup=ICT_SECOND_WIN_SETUP
+    elif first[3]<0 and same_direction_retry and entries[i]==(1 if first[1]=='CE' else -1):
+     reclaim,bos=entry_context[i]
+     if i-ix[first[5]]<=3 and first[4]>=20 and reclaim<.5 and not bos:continue
+     setup=ICT_RETRY_SETUP
+    else:continue
    s=entries[i];e=o[i];pos=(i,s,e,e-s*risk,0.);count+=1;mae=0.
    if entry_audit is not None:
     entry_audit.append(dict(date=day,setup=setup,side='CE' if s==1 else 'PE',pullback=1,
@@ -3371,7 +3380,7 @@ def _apply_quality(records,base_map,data_map,bundle):
     for (d,rec,_,_),sc in zip(records,score):
         if sc>=lim:sel[d].append(rec)
     details=[]
-    extra={d:_idle_run(d,cfg,base_map,data_map,rr,details,same_direction_retry=True) for d,rr in sel.items()}
+    extra={d:_idle_run(d,cfg,base_map,data_map,rr,details,same_direction_retry=True,second_after_win=True) for d,rr in sel.items()}
     print('Training candidates:',n,'Quality threshold:',float(lim),flush=True)
     return extra,details
 
@@ -3424,7 +3433,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
         compact.append((row['entry_time'],row['side'],row['setup'],0.,0.,t[-1]))
     details=[];open_state=[];entries=[]
     _idle_run(day,(30,60,50,70,1,'all'),{day:compact},{day:d},selected,
-              details,prefix=True,open_state=open_state,entry_audit=entries,same_direction_retry=True)
+              details,prefix=True,open_state=open_state,entry_audit=entries,same_direction_retry=True,second_after_win=True)
     if pos and open_state:raise RuntimeError('Combined shadow position overlap')
     return sorted(base+details,key=lambda r:(r['exit_time'],r['entry_time'])),audit+entries,pos or (open_state[0] if open_state else None)
 

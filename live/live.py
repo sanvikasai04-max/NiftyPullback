@@ -1,6 +1,8 @@
 """Read-only live/paper signal adapter for Pullback + ICT V38 + quality model. Imports shared engine.
 No broker order placement. SMC56 historical parity is not live approval.
-Re-entry + new selective protection (R1) run by default through the shared backtest engine.
+Re-entry + new selective protection (R1) and ICT_SECOND_ENTRY_AFTER_WIN
+run by default through the shared backtest engine. Maximum two ICT entries/day,
+only one active position. No new runtime flags.
 Existing INDstocks collector must supply completed bars and separately observed open.
 """
 from pathlib import Path
