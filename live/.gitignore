@@ -1,4 +1,16 @@
-/logs/
+/logs/*
+!/logs/entries/
+!/logs/telegram/
+!/logs/nifty_fetch/
+!/logs/monitor/
+/logs/entries/*
+/logs/telegram/*
+/logs/nifty_fetch/*
+/logs/monitor/*
+!/logs/entries/.gitkeep
+!/logs/telegram/.gitkeep
+!/logs/nifty_fetch/.gitkeep
+!/logs/monitor/.gitkeep
 /state/
 /__pycache__/
 /telegram_config.sh

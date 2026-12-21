@@ -28,7 +28,10 @@ class LauncherTests(unittest.TestCase):
                 ' send-keys) [[ "$3" == "%17" ]] || { echo "invalid pane target" >&2; exit 1; }; '
                 'if [[ "$MOCK_PANE_GONE" == 1 ]]; then echo "cant find pane" >&2; exit 1; fi; : > "$MOCK_STOPPED"; exit 0 ;;\n'
                 ' new-session) echo "@4"; exit 0 ;;\n'
-                ' set-option|attach-session|kill-session) exit 0 ;;\n'
+                ' list-windows) printf "nifty_fetch\\npaper\\n"; exit 0 ;;\n'
+                ' capture-pane) echo "mock worker output"; exit 0 ;;\n'
+                ' show-option) echo paper; exit 0 ;;\n'
+                ' set-option|new-window|select-window|attach-session|switch-client|kill-session) exit 0 ;;\n'
                 ' *) exit 2 ;;\n'
                 'esac\n', encoding='utf-8', newline='\n')
             fake.chmod(0o755)
@@ -81,34 +84,35 @@ class LauncherTests(unittest.TestCase):
         self.assertIn('already exists',output)
         self.assertNotIn('new-session',calls)
 
-    def test_start_runs_telegram_monitor_without_a_menu(self):
-        output,calls = self.run_launcher(False,'tmux_pullback_start.sh')
-        self.assertNotIn('Enter choice',output)
-        self.assertIn('Started detached tmux session',output)
+    def test_root_start_launches_both_windows_in_background(self):
+        output,calls = self.run_launcher(False,'../start_mux.sh',arguments=['paper'])
+        self.assertIn('Started NIFTY paper mode',output)
         self.assertIn('new-session\x00-d\x00-s\x00nifty_pullback_test',calls)
-        self.assertNotIn('--dry-run',calls)
+        self.assertIn('new-window\x00-t\x00nifty_pullback_test',calls)
+        self.assertNotIn('attach-session',calls)
+        self.assertNotIn('switch-client',calls)
+        self.assertIn('bash tmux_monitor.sh',output)
 
-    def test_stop_without_menu_uses_real_pane_id_and_leaves_collector_untouched(self):
-        output,calls = self.run_launcher(True,'tmux_pullback_stop.sh')
-        self.assertIn('Stopped monitor',output)
-        self.assertNotIn('Enter choice',output)
+    def test_root_stop_targets_only_own_session(self):
+        output,calls = self.run_launcher(True,'../stop_mux.sh',arguments=[],pane_gone=True)
+        self.assertIn('Stopped NIFTY mux',output)
         self.assertIn('list-panes\x00-s\x00-t\x00=nifty_pullback_test',calls)
         self.assertIn('send-keys\x00-t\x00%17\x00C-c',calls)
-        self.assertNotIn('kill-session',calls)
         self.assertNotIn('\x00=live\x00',calls)
         self.assertNotIn('\x00=entry\x00',calls)
 
+    def test_monitor_command_reads_background_panes_without_attaching(self):
+        output,calls = self.run_launcher(True,'../tmux_monitor.sh',arguments=[])
+        self.assertIn('nifty_fetch',output)
+        self.assertIn('mock worker output',output)
+        self.assertIn('No log yet.',output)
+        self.assertNotIn('attach-session',calls)
+
     def test_stopping_an_absent_monitor_is_harmless(self):
-        output,calls = self.run_launcher(False,'tmux_pullback_stop.sh')
+        output,calls = self.run_launcher(False,'../stop_mux.sh',arguments=[])
         self.assertIn('not running',output)
         self.assertNotIn('send-keys',calls)
         self.assertNotIn('kill-session',calls)
-
-    def test_pane_disappearing_during_stop_does_not_fail(self):
-        output,calls = self.run_launcher(True,'tmux_pullback_stop.sh',pane_gone=True)
-        self.assertIn('Stopped monitor',output)
-        self.assertNotIn('cant find pane',output)
-        self.assertIn('send-keys\x00-t\x00%17',calls)
 
     def test_tmux_preserves_callers_directory_for_relative_paths(self):
         output,calls = self.run_launcher(False,arguments=['--background','--file','relative feed.xlsx'])

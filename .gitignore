@@ -1,0 +1,11 @@
+/start_mux.sh
+/.venv/
+live/nifty_fetch/*.xlsx
+!live/nifty_fetch/seed_nifty_2026_dec_1min.xlsx
+live/broker_data/*.csv
+live/state/
+live/logs/**/*.log
+live/logs/**/*.txt
+live/logs/**/*.jsonl
+__pycache__/
+*.pyc

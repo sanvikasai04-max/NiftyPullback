@@ -6,47 +6,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 export TZ=Asia/Kolkata
 export PYTHONDONTWRITEBYTECODE=1
-if [[ -z "${NIFTY_REFERENCE_ROOT:-}" ]]; then
-  search_dir="$ROOT_DIR"
-  while [[ "$search_dir" != / ]]; do
-    if [[ -d "$search_dir/OptionsGreeksEngine_2/niftyohlcdata" ]]; then
-      export NIFTY_REFERENCE_ROOT="$search_dir/OptionsGreeksEngine_2"
-      break
-    fi
-    search_dir="$(dirname "$search_dir")"
-  done
-  if [[ -z "${NIFTY_REFERENCE_ROOT:-}" ]]; then
-    for candidate in /root/optionsgreekspro/OptionsGreeksEngine_2 "$HOME/optionsgreekspro/OptionsGreeksEngine_2"; do
-      if [[ -d "$candidate/niftyohlcdata" ]]; then
-        export NIFTY_REFERENCE_ROOT="$candidate"
-        break
-      fi
-    done
-  fi
-fi
-# Source trusted assignment-only config; keep secrets off argv and logs.
-if [[ -n "${MONITOR_ENV_FILE:-}" ]]; then
-  set -a
-  source "$MONITOR_ENV_FILE"
-  set +a
-elif [[ -f "$SCRIPT_DIR/telegram_config.sh" ]]; then
-  export MONITOR_ENV_FILE="$SCRIPT_DIR/telegram_config.sh"
-  set -a
-  source "$MONITOR_ENV_FILE"
-  set +a
-elif [[ -z "${TELEGRAM_BOT_TOKEN:-}" || -z "${TELEGRAM_CHAT_ID:-}" ]]; then
-  reference_config="${NIFTY_REFERENCE_ROOT:-}/liveunbunt/trade_config.sh"
-  if [[ -f "$reference_config" ]]; then
-    set -a
-    source "$reference_config"
-    set +a
-  fi
-fi
+# Load credentials from the sole workspace launcher.
+set -a
+source "$ROOT_DIR/start_mux.sh" --env-only
+set +a
 set +x
 PYTHON_BIN="${PYTHON_BIN:-python3}"
-if [[ -z "${NIFTY_DATA_DIR:-}" && -n "${NIFTY_REFERENCE_ROOT:-}" ]]; then
-  export NIFTY_DATA_DIR="$NIFTY_REFERENCE_ROOT/niftyohlcdata"
-fi
+export NIFTY_DATA_DIR="${NIFTY_DATA_DIR:-$SCRIPT_DIR/nifty_fetch}"
 export NIFTY_MONITOR_LOG_DIR="${NIFTY_MONITOR_LOG_DIR:-$SCRIPT_DIR/logs}"
 export NIFTY_MONITOR_STATE_DB="${NIFTY_MONITOR_STATE_DB:-$SCRIPT_DIR/state/pullback_alerts.sqlite3}"
 # Keep the launcher lock aligned with Python's explicit path overrides.
@@ -77,20 +43,19 @@ if [[ "${1:-}" == "--background" ]]; then
   fi
   # A pre-existing tmux server need not inherit newly exported credentials.
   # Pass only a trusted config FILE path, never tokens on the command line.
-  config_file="${MONITOR_ENV_FILE:-${NIFTY_REFERENCE_ROOT:-}/liveunbunt/trade_config.sh}"
+  config_file="$ROOT_DIR/start_mux.sh"
   [[ -f "$config_file" ]] || {
-    echo "Background mode needs MONITOR_ENV_FILE or the reference liveunbunt/trade_config.sh." >&2
+    echo "Background mode needs start_mux.sh." >&2
     exit 1
   }
   config_file="$(cd "$(dirname "$config_file")" && pwd)/$(basename "$config_file")"
-  mkdir -p "$NIFTY_MONITOR_LOG_DIR"
-  launcher_log="$NIFTY_MONITOR_LOG_DIR/nifty_launcher_$(date +%F).log"
+  mkdir -p "$NIFTY_MONITOR_LOG_DIR/monitor"
+  launcher_log="$NIFTY_MONITOR_LOG_DIR/monitor/nifty_launcher_$(date +%F).log"
   worker_env=(env
     "MONITOR_ENV_FILE=$config_file"
     "PYTHON_BIN=$PYTHON_BIN"
     "NIFTY_MONITOR_LOG_DIR=$NIFTY_MONITOR_LOG_DIR"
     "NIFTY_MONITOR_STATE_DB=$NIFTY_MONITOR_STATE_DB")
-  [[ -z "${NIFTY_REFERENCE_ROOT:-}" ]] || worker_env+=("NIFTY_REFERENCE_ROOT=$NIFTY_REFERENCE_ROOT")
   [[ -z "${NIFTY_DATA_DIR:-}" ]] || worker_env+=("NIFTY_DATA_DIR=$NIFTY_DATA_DIR")
   printf -v worker_command '%q ' "${worker_env[@]}" bash "$SCRIPT_DIR/nifty_pullback_monitor.sh" "$@"
   printf -v quoted_log '%q' "$launcher_log"
@@ -103,7 +68,7 @@ if [[ "${1:-}" == "--background" ]]; then
     tmux set-option -w -t "$window_id" remain-on-exit off 2>/dev/null || true
   fi
   echo "Started detached tmux session: $session"
-  echo "Stop: bash \"$SCRIPT_DIR/tmux_pullback_stop.sh\""
+  echo "Stop: bash \"$ROOT_DIR/stop_mux.sh\""
   echo "Launcher log: $launcher_log"
   exit 0
 fi

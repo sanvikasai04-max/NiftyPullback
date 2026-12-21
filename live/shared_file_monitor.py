@@ -1,6 +1,7 @@
-"""Read shared NIFTY CSV/XLSX candles; alert after the entry candle completes.
+"""Read private NIFTY OHLC candles and route confirmed signals by mode.
 
-No broker data requests or orders. Uses the current workspace's live.decision().
+Paper sends Telegram only; live requests Dhan option orders. Both use the
+current workspace's live.decision() for NIFTY index entries and exits.
 """
 from pathlib import Path
 from datetime import datetime, timedelta, time as clock_time
@@ -43,21 +44,6 @@ def session_phase(now, allow_weekend=False):
     if now.time().replace(tzinfo=None) < clock_time(9, 14):
         return 'waiting'
     return 'monitoring'
-
-
-def discover_reference():
-    value = os.environ.get('NIFTY_REFERENCE_ROOT')
-    if value:
-        return Path(value).expanduser()
-    for parent in ROOT.parents:
-        candidate = parent/'OptionsGreeksEngine_2'
-        if (candidate/'niftyohlcdata').is_dir():
-            return candidate
-    for candidate in (Path('/root/optionsgreekspro/OptionsGreeksEngine_2'),
-                      Path.home()/'optionsgreekspro/OptionsGreeksEngine_2'):
-        if (candidate/'niftyohlcdata').is_dir():
-            return candidate
-    return None
 
 
 def select_files(directory, explicit, day):
@@ -251,8 +237,9 @@ def alert_text(result, event, send_started_at=None):
     entry = float(event['entry'])
     sl = float(event['sl'])
     side = event['side']
-    lines = [f'{"\U0001f534 EXIT" if exiting else "\u2705 ENTRY"} | NIFTY Pullback | SHADOW_INDEX',
-             'Mode  : SHADOW (index simulation; no broker orders)',
+    live_mode = result.get('execution_mode') == 'live'
+    lines = [f'{"\U0001f534 EXIT" if exiting else "\u2705 ENTRY"} | NIFTY Pullback | {"LIVE" if live_mode else "SHADOW_INDEX"}',
+             f'Mode  : {"LIVE broker order requested" if live_mode else "PAPER notification only"}',
              f'Setup : {event["setup"]} | {result["profile"]}',
              f'Side  : {"BUY" if side == "CE" else "SELL"} | {side}',
              f'NIFTY : {entry:.2f}', f'SL    : {sl:.2f}',
@@ -267,8 +254,8 @@ def alert_text(result, event, send_started_at=None):
                   f'Exit  : {event.get("exit_time", "-")} IST (model candle)',
                   f'Best move: {float(event["mfe"]):+.2f} NIFTY pts' if event.get('mfe') is not None else 'Best move: unavailable',
                   f'NIFTY P/L: {gross:+.2f} gross | {float(event["net"]):+.2f} net pts']
-    lines += ['Option / Qty / OptFill: unavailable (index-only feed)',
-              'Order / Fill: none (shadow simulation)',
+    lines += ['Option / Qty / OptFill: see broker state' if live_mode else 'Option / Qty / OptFill: unavailable (index-only feed)',
+              'Order / Fill: verify Dhan status' if live_mode else 'Order / Fill: none (paper simulation)',
               f'Data file updated: {format_ist(result.get("source_updated_at"))}',
               f'Data read: {format_ist(result.get("source_read_at"))}',
               f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}',
@@ -293,13 +280,57 @@ class TelegramAudit:
             stream.write('\n')
 
 
-def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, audit=None):
+class EntryAudit:
+    """Append entry/exit decisions separately from Telegram delivery logs."""
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+
+    def write(self, status, key, result, event, broker_status=None):
+        now = datetime.now(IST)
+        record = {'logged_at': now.isoformat(timespec='seconds'), 'status': status,
+                  'id': key, 'mode': result.get('execution_mode', 'paper'),
+                  'profile': result['profile'], 'event': event}
+        if broker_status is not None:
+            record['broker_status'] = broker_status
+        path = self.directory/f'entries_{now:%Y-%m-%d}.jsonl'
+        with path.open('a', encoding='utf-8', newline='\n') as stream:
+            stream.write(json.dumps(record, default=adapter.encode, allow_nan=False)+'\n')
+
+
+def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, audit=None, broker=None, entry_audit=None):
+    def record_entry(status, key, event, broker_status=None):
+        if entry_audit is None:
+            return
+        try:
+            entry_audit.write(status, key, result, event, broker_status)
+        except (OSError, ValueError, TypeError) as exc:
+            logger.error('ENTRY_LOG_FAILED signal=%s reason=%s', key, type(exc).__name__)
+
     for event in result['actions']:
         if event['action'] != 'BUY_OPTION' and not include_exits:
             continue
         key = event_key(result, event)
         message = alert_text(result, event, datetime.now(IST).isoformat(timespec='seconds'))
+        broker_status = None
+        if broker is not None and not dry_run:
+            # Broker state is durable and independently reconciled. A Telegram
+            # timeout must never determine whether an order is placed.
+            try:
+                order_state = broker.handle(result, event)
+                broker_status = order_state['status']
+                if order_state.get('ignored'):
+                    continue
+                contract = order_state.get('contract')
+                if contract:
+                    message += (f'\nContract: {contract["symbol"]} | qty {contract["quantity"]}'
+                                f'\nBroker state: {order_state["status"]} (verify Dhan fill)')
+            except Exception as exc:
+                record_entry('BROKER_BLOCKED', key, event)
+                logger.error('BROKER_BLOCKED signal=%s reason=%s', key, exc)
+                raise
         if dry_run:
+            record_entry('DRY_RUN', key, event, broker_status)
             if audit is not None:
                 audit.write('DRY_RUN_NOT_SENT', key, message)
             logger.info('DRY_RUN signal=%s', json.dumps(event, default=adapter.encode))
@@ -309,34 +340,40 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
                 audit.write('DUPLICATE_SUPPRESSED', key)
             logger.info('DUPLICATE_SUPPRESSED signal=%s %s', event['signal_time'], event['side'])
             continue
-        if audit is not None:
-            audit.write('SIGNAL_DETECTED', key, message)
         try:
             sender(message)
         except Exception:
             # A timeout may still mean Telegram accepted the message.
             ledger.finish(key, 'delivery_unknown')
+            record_entry('SIGNAL_DETECTED', key, event, broker_status)
             if audit is not None:
+                audit.write('SIGNAL_DETECTED', key, message)
                 audit.write('DELIVERY_UNKNOWN', key)
             logger.error('TELEGRAM_DELIVERY_UNKNOWN signal=%s; inspect Telegram/logs; automatic retry suppressed',
                          event['signal_time'])
         else:
             ledger.finish(key, 'sent')
+            record_entry('SIGNAL_DETECTED', key, event, broker_status)
             if audit is not None:
+                audit.write('SIGNAL_DETECTED', key, message)
                 audit.write('TELEGRAM_SENT', key)
+            if broker_status is not None:
+                logger.info('BROKER_STATE signal=%s status=%s', key, broker_status)
             logger.info('TELEGRAM_SENT signal=%s %s %s', event['signal_time'], event['side'], event['setup'])
 
 
-def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False, include_exits=True):
+def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False, include_exits=True, mode='paper'):
     now = datetime.now(IST)
-    message = (f'NIFTY PULLBACK MONITOR STARTED\nStarted: {now:%Y-%m-%d %H:%M:%S} IST\n'
+    message = (f'PULLBACK + ICT STARTED | {mode.upper()}\nStarted: {now:%Y-%m-%d %H:%M:%S} IST\n'
+               f'Session: {session_phase(now).upper()}\n'
                f'Profile: {profile}\nHours: 09:14-15:30 IST\n'
                f'Alerts: {"entries and exits" if include_exits else "entries only"}\n'
-               f'Source: {source}\nWaiting for fresh completed candles when data is unavailable.\n'
-               'SHADOW notifications only; no broker orders.')
+               f'Source: {source}\nWaiting for fresh completed candles when data is unavailable.\n' +
+               ('LIVE broker orders enabled; NIFTY index signals control exits.' if mode == 'live' else
+                'PAPER notifications only; no broker orders.'))
     key = hashlib.sha256(f'start:{now.isoformat()}:{os.getpid()}:{time.time_ns()}'.encode()).hexdigest()
-    audit.write('STARTUP_DRY_RUN_NOT_SENT' if dry_run else 'MONITOR_START_NOTIFICATION', key, message)
     if dry_run:
+        audit.write('STARTUP_DRY_RUN_NOT_SENT', key, message)
         logger.info('DRY_RUN monitor started; Telegram not contacted')
         return
     if not ledger.claim(key, {'type':'MONITOR_STARTED','started_at':now.isoformat()}):
@@ -345,22 +382,26 @@ def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False
         sender(message)
     except Exception:
         ledger.finish(key, 'delivery_unknown')
+        audit.write('MONITOR_START_NOTIFICATION', key, message)
         audit.write('STARTUP_DELIVERY_UNKNOWN', key)
         logger.error('TELEGRAM_STARTUP_DELIVERY_UNKNOWN; monitor will continue')
     else:
         ledger.finish(key, 'sent')
+        audit.write('MONITOR_START_NOTIFICATION', key, message)
         audit.write('STARTUP_SENT', key)
         logger.info('TELEGRAM_STARTUP_SENT')
 
 
 def main():
-    reference = discover_reference()
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--data-dir', type=Path, default=os.environ.get('NIFTY_DATA_DIR') or (reference/'niftyohlcdata' if reference else None))
+    p.add_argument('--data-dir', type=Path, default=os.environ.get('NIFTY_DATA_DIR') or ROOT/'live/nifty_fetch')
     p.add_argument('--file', type=Path, nargs='+', help='Shared source(s); include previous month at a month boundary')
     p.add_argument('--sheet', default='1min')
     p.add_argument('--previous-file', type=Path, nargs='+', help='Previous-day history fallback; defaults to packaged historical CSVs')
     p.add_argument('--profile', choices=['CORE', adapter.engine.PROFILE], default=adapter.engine.PROFILE)
+    p.add_argument('--mode', choices=['paper','live'], default='paper')
+    p.add_argument('--scrip-master', type=Path, default=ROOT/'live/broker_data/nifty_options.csv')
+    p.add_argument('--broker-state', type=Path, default=ROOT/'live/state/broker_order.json')
     p.add_argument('--poll', type=float, default=2.)
     p.add_argument('--fetch-second', type=int, default=5, help='Wait until this second before inspecting a new minute')
     p.add_argument('--dry-run', action='store_true', help='Log signals; do not contact Telegram or claim alert IDs')
@@ -373,6 +414,10 @@ def main():
     p.add_argument('--state-db', type=Path, default=os.environ.get('NIFTY_MONITOR_STATE_DB', str(ROOT/'live/state/pullback_alerts.sqlite3')))
     p.add_argument('--log-dir', type=Path, default=os.environ.get('NIFTY_MONITOR_LOG_DIR', str(ROOT/'live/logs')))
     a = p.parse_args()
+    if a.mode == 'live' and a.dry_run:
+        p.error('Live mode cannot use --dry-run; choose paper for notification-only testing')
+    if a.mode == 'live' and not a.include_exits:
+        p.error('Live mode requires index EXIT events; --entries-only is unsafe')
     if a.poll <= 0 or not 0 <= a.fetch_second <= 50:
         p.error('Invalid poll or fetch-second')
     now = datetime.now(IST)
@@ -394,29 +439,41 @@ def main():
             print(json.dumps(evaluate(raw, at.to_pydatetime(), a.profile, load_previous(a.previous_file, at.date())), default=adapter.encode))
         return
     a.log_dir.mkdir(parents=True, exist_ok=True)
+    monitor_dir = a.log_dir/'monitor'
+    monitor_dir.mkdir(parents=True, exist_ok=True)
     logger = logging.getLogger('nifty_pullback_monitor')
     logger.setLevel(logging.INFO)
     logger.propagate = False
     formatter = logging.Formatter('%(asctime)s %(levelname)s %(message)s')
     formatter.converter = lambda _: datetime.now(IST).timetuple()
     for handler in (logging.StreamHandler(sys.stdout),
-                    logging.FileHandler(a.log_dir/f'nifty_monitor_{now:%Y-%m-%d}.log', encoding='utf-8')):
+                    logging.FileHandler(monitor_dir/f'nifty_monitor_{now:%Y-%m-%d}.log', encoding='utf-8')):
         handler.setFormatter(formatter)
         logger.addHandler(handler)
-    if session_phase(now, a.allow_weekend) == 'closed':
-        logger.info('SESSION_CLOSED: stop at 15:30 IST; weekends skipped')
-        return
     if not a.dry_run and not (os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID')):
-        p.error('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, use MONITOR_ENV_FILE, or --dry-run')
+        p.error('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in start_mux.sh, or use --dry-run')
     def stop(_signum, _frame):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     ledger = None if a.dry_run else AlertLedger(a.state_db)
-    audit = TelegramAudit(a.log_dir)
+    audit = TelegramAudit(a.log_dir/'telegram')
+    entry_audit = EntryAudit(a.log_dir/'entries')
     audit.write('MONITOR_STARTED', '-', f'profile={a.profile} | dry_run={a.dry_run}')
     source = ', '.join(str(p) for p in a.file) if a.file else str(a.data_dir or 'shared NIFTY file')
-    announce_start(ledger, adapter.telegram, logger, audit, a.profile, source, a.dry_run, a.include_exits)
+    broker = None
+    if a.mode == 'live':
+        from broker import Broker
+        broker = Broker(os.environ.get('DHAN_TRADE_CLIENT_ID',''),
+                        os.environ.get('DHAN_TRADE_ACCESS_TOKEN',''), a.scrip_master,
+                        a.broker_state)
+        broker.reconcile()
+    announce_start(ledger, adapter.telegram, logger, audit, a.profile, source, a.dry_run, a.include_exits, a.mode)
+    if session_phase(now, a.allow_weekend) == 'closed':
+        logger.info('SESSION_CLOSED: stop at 15:30 IST; weekends skipped')
+        if ledger is not None:
+            ledger.db.close()
+        return
     history = None
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; one completed-candle delivery delay',
                 a.profile, a.dry_run)
@@ -448,20 +505,21 @@ def main():
                     if finished.replace(second=0, microsecond=0) != now.replace(second=0, microsecond=0):
                         raise FeedError('Minute changed during evaluation; suppressing late decision')
                     result['source_updated_at'] = feed.updated_at
+                    result['execution_mode'] = a.mode
                     result['source_read_at'] = feed.read_at
                     result['signal_detected_at'] = finished.isoformat(timespec='seconds')
                     result['confirmed_at'] = result['signal_detected_at']
-                    deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit)
+                    deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit, broker, entry_audit)
                     last_stamp, last_error, retry_at = expected, None, None
                     logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s',
                                 result['source_latest'], feed.read_at, result['signal_detected_at'], len(result['actions']))
             except (FeedError, OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile) as exc:
                 unavailable = isinstance(exc, (FeedUnavailable, FileNotFoundError, pd.errors.EmptyDataError))
-                retry_at = datetime.now(IST)+timedelta(minutes=1) if unavailable else None
+                retry_at = datetime.now(IST)+timedelta(seconds=5) if unavailable else None
                 detail = str(exc) if isinstance(exc, FeedError) else type(exc).__name__
                 error = (now.strftime('%H:%M'), detail)
                 if error != last_error:
-                    logger.warning('WAITING_FOR_FEED %s; retry_in=%ss', detail, 60 if unavailable else a.poll)
+                    logger.warning('WAITING_FOR_FEED %s; retry_in=%ss', detail, 5 if unavailable else a.poll)
                     last_error = error
             time.sleep(a.poll)
     finally:

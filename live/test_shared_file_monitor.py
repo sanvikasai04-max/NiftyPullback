@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import logging
+import json
 import tempfile
 import unittest
 import io
@@ -46,15 +47,6 @@ class MonitorTests(unittest.TestCase):
                 (root/name).touch()
             selected=monitor.select_files(root,None,datetime(2027,1,4).date())
             self.assertEqual({p.name for p in selected},{'nifty_2027_jan_1min.xlsx','nifty_2026_dec_1min.xlsx'})
-
-    def test_server_reference_fallback_and_environment_override(self):
-        expected=Path('/root/optionsgreekspro/OptionsGreeksEngine_2')
-        with patch.dict(monitor.os.environ,{'NIFTY_REFERENCE_ROOT':''}), \
-             patch.object(monitor,'ROOT',Path('/unrelated/bot')), \
-             patch.object(Path,'is_dir',autospec=True,side_effect=lambda p:p==expected/'niftyohlcdata'):
-            self.assertEqual(monitor.discover_reference(),expected)
-        with patch.dict(monitor.os.environ,{'NIFTY_REFERENCE_ROOT':'~/custom-reference'}):
-            self.assertEqual(monitor.discover_reference(),Path.home()/'custom-reference')
 
     def test_opening_decision_excludes_latest_hlc_and_forming_candle(self):
         def fake(closed, opening, previous, profile, options):
@@ -234,11 +226,12 @@ class MonitorTests(unittest.TestCase):
             logs=Path(folder)/'logs'
             ledger=monitor.AlertLedger(Path(folder)/'alerts.sqlite3')
             audit=monitor.TelegramAudit(logs)
+            entry_audit=monitor.EntryAudit(logs/'entries')
             sent=[]
-            monitor.deliver(result,ledger,sent.append,logger,audit=audit)
+            monitor.deliver(result,ledger,sent.append,logger,audit=audit,entry_audit=entry_audit)
             # Simulate a new logger/monitor instance appending after restart.
             restarted=monitor.TelegramAudit(logs)
-            monitor.deliver(result,ledger,sent.append,logger,audit=restarted)
+            monitor.deliver(result,ledger,sent.append,logger,audit=restarted,entry_audit=entry_audit)
             text=(logs/'telegram_2026-12-14.txt').read_text(encoding='utf-8')
             self.assertEqual(len(sent),1)
             self.assertIn(sent[0],text)
@@ -246,6 +239,11 @@ class MonitorTests(unittest.TestCase):
             self.assertIn('TELEGRAM_SENT',text)
             self.assertIn('DUPLICATE_SUPPRESSED',text)
             self.assertEqual(text.count('] SIGNAL_DETECTED |'),1)
+            entries=(logs/'entries'/'entries_2026-12-14.jsonl').read_text(encoding='utf-8').splitlines()
+            self.assertEqual(len(entries),1)
+            entry=json.loads(entries[0])
+            self.assertEqual(entry['status'],'SIGNAL_DETECTED')
+            self.assertEqual(entry['event']['action'],'BUY_OPTION')
             other=dict(result,actions=[dict(result['actions'][0],signal_time='09:30')])
             def fails(_):
                 raise TimeoutError('sensitive-network-value')
@@ -255,6 +253,29 @@ class MonitorTests(unittest.TestCase):
             self.assertIn('DELIVERY_UNKNOWN',text)
             self.assertIn('DRY_RUN_NOT_SENT',text)
             self.assertNotIn('sensitive-network-value',text)
+            ledger.db.close()
+
+    def test_telegram_send_precedes_optional_entry_and_message_logs(self):
+        result={'profile':'SMC56','as_of':'2026-12-11 09:27:00',
+                'confirmed_at':self.now.isoformat(),
+                'actions':[{'action':'BUY_OPTION','signal_time':'09:26','entry_time':'09:27',
+                            'side':'CE','setup':'CORE','entry':100.,'sl':90.}]}
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            audit=monitor.TelegramAudit(root/'telegram')
+            entries=monitor.EntryAudit(root/'entries')
+            ledger=monitor.AlertLedger(root/'state.sqlite3')
+            logger=logging.getLogger('log_order_test')
+            logger.addHandler(logging.NullHandler())
+            sent=[]
+            def sender(message):
+                self.assertFalse(list((root/'telegram').glob('telegram_*.txt')))
+                self.assertFalse(list((root/'entries').glob('entries_*.jsonl')))
+                sent.append(message)
+            monitor.deliver(result,ledger,sender,logger,audit=audit,entry_audit=entries)
+            self.assertEqual(len(sent),1)
+            self.assertEqual(len(list((root/'telegram').glob('telegram_*.txt'))),1)
+            self.assertEqual(len(list((root/'entries').glob('entries_*.jsonl'))),1)
             ledger.db.close()
 
     def test_startup_entry_and_exit_alerts_are_sent_and_logged(self):
@@ -273,7 +294,7 @@ class MonitorTests(unittest.TestCase):
             monitor.announce_start(ledger,sent.append,logger,audit,'SMC56','shared.xlsx')
             monitor.deliver(result,ledger,sent.append,logger,audit=audit)
             self.assertEqual(len(sent),3)
-            self.assertIn('MONITOR STARTED',sent[0])
+            self.assertIn('PULLBACK + ICT STARTED | PAPER',sent[0])
             self.assertIn('entries and exits',sent[0])
             self.assertIn('ENTRY | NIFTY Pullback',sent[1])
             self.assertIn('EXIT | NIFTY Pullback',sent[2])
