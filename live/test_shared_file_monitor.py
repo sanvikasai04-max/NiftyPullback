@@ -150,6 +150,8 @@ class MonitorTests(unittest.TestCase):
         with patch.object(monitor.adapter, 'decision', side_effect=decide):
             result = monitor.evaluate(raw, self.now, 'SMC56')
         self.assertEqual(result['actions'][0]['action'], 'BUY_OPTION')
+        self.assertEqual(result['previous_context'],
+                         'UNAVAILABLE latest_prior=2026-12-10 candles=349/375')
 
     def test_csv_and_xlsx_dates_and_duplicate_rejection(self):
         with tempfile.TemporaryDirectory() as folder:

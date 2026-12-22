@@ -183,6 +183,9 @@ def evaluate(raw, now, profile, history=None):
     if completed.datetime.tolist() != labels.tolist():
         raise FeedError("Today's candles have gaps; waiting for collector backfill")
     previous = previous_context(raw, local, history)
+    prior_rows = raw[raw.datetime.dt.date < local.date()]
+    prior_day = prior_rows.datetime.dt.date.max() if not prior_rows.empty else None
+    prior_count = int((prior_rows.datetime.dt.date == prior_day).sum()) if prior_day else 0
     # Only the actual OPEN of the latest completed candle is exposed to the
     # strategy. Its high/low/close never enter the opening-minute decision.
     opening = completed.iloc[-1]
@@ -209,6 +212,8 @@ def evaluate(raw, now, profile, history=None):
     result['confirmed_at'] = now.astimezone(IST).isoformat()
     result['source_latest'] = str(latest)
     result['delivery_mode'] = 'COMPLETED_ENTRY_CANDLE_DELAYED_CONFIRMATION'
+    result['previous_context'] = ('COMPLETE' if previous is not None else
+        f'UNAVAILABLE latest_prior={prior_day or "none"} candles={prior_count}/375')
     return result
 
 
@@ -489,7 +494,7 @@ def main():
     history = None
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; one completed-candle delivery delay',
                 a.profile, a.dry_run)
-    last_stamp, last_error, retry_at = None, None, None
+    last_stamp, last_error, retry_at, missing_context_logged = None, None, None, None
     try:
         while True:
             now = datetime.now(IST)
@@ -521,6 +526,10 @@ def main():
                     result['source_read_at'] = feed.read_at
                     result['signal_detected_at'] = finished.isoformat(timespec='seconds')
                     result['confirmed_at'] = result['signal_detected_at']
+                    if result['previous_context'].startswith('UNAVAILABLE') and missing_context_logged != now.date():
+                        logger.warning('PREVIOUS_CONTEXT_UNAVAILABLE %s; continuing with current-day NIFTY candles',
+                                       result['previous_context'])
+                        missing_context_logged = now.date()
                     deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit, broker, entry_audit)
                     last_stamp, last_error, retry_at = expected, None, None
                     logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s',
