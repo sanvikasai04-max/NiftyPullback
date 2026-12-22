@@ -2732,16 +2732,19 @@ def print_report(d,dates,entries=False,tasks=None):
     if not d.empty:
         setup=d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum')
         print('\nSETUP\n'+_colored_table(setup))
-        if entries:
-            trade_view=d.assign(risk_pts=(d.entry-d.sl).abs())
-            if 'post_bos_pb2' in trade_view:
-                trade_view.loc[trade_view.post_bos_pb2.eq(True),'setup']='CORE_PB2_BOS'
-            columns=['date','setup','side','pullback','reference','signal_time','entry_time',
-                     'entry','sl','risk_pts','exit_time','exit_price','reason','net','mfe','mae']
-            print('\nACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)')
-            _print_trade_table(trade_view,columns)
+    if entries:
+        trade_view=d.assign(risk_pts=(d.entry-d.sl).abs()) if not d.empty else pd.DataFrame(columns=[*RESULT_COLUMNS,'risk_pts'])
+        if 'post_bos_pb2' in trade_view:
+            trade_view.loc[trade_view.post_bos_pb2.eq(True),'setup']='CORE_PB2_BOS'
+        columns=['date','setup','side','pullback','reference','signal_time','entry_time',
+                 'entry','sl','risk_pts','exit_time','exit_price','reason','net','mfe','mae']
+        print('\nACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)')
+        _print_trade_table(trade_view,columns)
+    if not d.empty:
         if 'ssl_mode' in d.columns:print('Structural SL fills:',int(d.ssl_mode.notna().sum()),flush=True)
         if 'ssl6_switch' in d.columns:print('SSL6 overrides:',int(d.ssl6_switch.eq(True).sum()),flush=True)
+    elif entries:
+        print('Structural SL fills: 0',flush=True)
     if len(dates)>1:
         print_excursion_report(d,dates)
     print(f'\nTOTAL {len(d)} W={int((d.net>0).sum())} L={int((d.net<0).sum())} FLAT={int((d.net==0).sum())} NET={_color_sign(d.net.sum())} MFE={_color_sign(d.mfe.sum())} MAE={_color_sign(d.mae.sum())} AVG_MAE={_color_sign(d.mae.mean() if not d.empty else 0)} INDEX POINTS',flush=True)
@@ -3812,6 +3815,7 @@ def _complete_day_from_workbook(day,data_dir,explicit=None):
 def _live_day_from_workbook(day, data_dir, explicit=None):
     import calendar
     label=f'nifty_{day.year}_{calendar.month_abbr[day.month].lower()}_1min.xlsx'
+    partial=None
     for path in ([Path(explicit)] if explicit else [data_dir/label, ROOT/'live/nifty_fetch'/label]):
         if not path.is_file():continue
         frame=pd.read_excel(path,sheet_name='1min',engine='openpyxl')
@@ -3825,9 +3829,12 @@ def _live_day_from_workbook(day, data_dir, explicit=None):
                and (frame[OHLC]>0).all().all()
                and (frame.high>=frame[['open','low','close']].max(axis=1)).all()
                and (frame.low<=frame[['open','high','close']].min(axis=1)).all())
+        if labels==EXPECTED and len(labels)==375 and valid:
+            return None,None
         if labels and labels==EXPECTED[:len(labels)] and len(labels)<375 and valid:
-            return frame.reset_index(drop=True),path
-    return None,None
+            if partial is None:
+                partial=(frame.reset_index(drop=True),path)
+    return partial if partial is not None else (None,None)
 
 def _print_live_day(day, frame, source, paths):
     sys.path.insert(0,str(ROOT))
@@ -3974,4 +3981,22 @@ def combined_main():
     _old_style_combined(actual,extra,actual_details+ict_details,days,a.print_trades)
 
 if __name__=='__main__':
-    combined_main()
+    import contextlib, io, warnings
+    cli_args=sys.argv[1:]
+    has_date=any(arg in ('--date','--day') or arg.startswith('--date=') or arg.startswith('--day=') for arg in cli_args)
+    has_entries=any(arg in ('--print-entries','--print-trades') for arg in cli_args)
+    if has_date and has_entries:
+        captured=io.StringIO()
+        with contextlib.redirect_stdout(captured), warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            combined_main()
+        report=captured.getvalue()
+        start=report.find('ACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)')
+        end=report.find('Terminal report only; the fitted model may be saved locally (no cached trade results).',start)
+        if start>=0 and end>=0:
+            end=report.find('\n',end)
+            print(report[start:end if end>=0 else None].rstrip())
+        else:
+            print(report,end='')
+    else:
+        combined_main()
