@@ -294,11 +294,25 @@ def format_ist(value):
 
 
 def alert_text(result, event, send_started_at=None):
+    live_mode = result.get('execution_mode') == 'live'
+    if event['action'] == 'ENTRY_BLOCKED':
+        side = event['side']
+        return '\n'.join([
+            f'\u26d4 ENTRY BLOCKED | NIFTY Pullback | {"LIVE" if live_mode else "PAPER"}',
+            'Reason: Fresh entries are disabled after 14:30 IST',
+            f'Setup: {event["setup"]} | {result["profile"]}',
+            f'Side: {"BUY" if side == "CE" else "SELL"} | {side}',
+            f'NIFTY candidate: {float(event["entry"]):.2f}',
+            f'Signal: {result["as_of"][:10]} {event["signal_time"]}:00 IST',
+            f'Candidate time: {event.get("entry_time", "-")} IST',
+            'No broker order was sent.',
+            f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}',
+            f'Telegram send started: {format_ist(send_started_at)}',
+        ])
     exiting = event['action'] == 'EXIT'
     entry = float(event['entry'])
     sl = float(event['sl'])
     side = event['side']
-    live_mode = result.get('execution_mode') == 'live'
     lines = [f'{"\U0001f534 EXIT" if exiting else "\u2705 ENTRY"} | NIFTY Pullback | {"LIVE" if live_mode else "SHADOW_INDEX"}',
              f'Mode  : {"LIVE broker order requested" if live_mode else "PAPER notification only"}',
              f'Setup : {event["setup"]} | {result["profile"]}',
@@ -369,12 +383,16 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
             logger.error('ENTRY_LOG_FAILED signal=%s reason=%s', key, type(exc).__name__)
 
     for event in result['actions']:
-        if event['action'] != 'BUY_OPTION' and not include_exits:
+        if event['action'] == 'EXIT' and not include_exits:
             continue
         key = event_key(result, event)
         message = alert_text(result, event, datetime.now(IST).isoformat(timespec='seconds'))
         broker_status = None
-        if broker is not None and not dry_run:
+        if event['action'] == 'ENTRY_BLOCKED':
+            logger.warning('ENTRY_BLOCKED_AFTER_1430 signal=%s entry=%s side=%s setup=%s no_broker_order=true',
+                           event.get('signal_time'), event.get('entry_time'),
+                           event.get('side'), event.get('setup'))
+        if broker is not None and not dry_run and event['action'] in ('BUY_OPTION', 'EXIT'):
             # Broker state is durable and independently reconciled. A Telegram
             # timeout must never determine whether an order is placed.
             try:
@@ -406,21 +424,27 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
         except Exception:
             # A timeout may still mean Telegram accepted the message.
             ledger.finish(key, 'delivery_unknown')
-            record_entry('SIGNAL_DETECTED', key, event, broker_status)
+            entry_status = 'ENTRY_BLOCKED' if event['action'] == 'ENTRY_BLOCKED' else 'SIGNAL_DETECTED'
+            record_entry(entry_status, key, event, broker_status)
             if audit is not None:
-                audit.write('SIGNAL_DETECTED', key, message)
+                audit.write(entry_status, key, message)
                 audit.write('DELIVERY_UNKNOWN', key)
             logger.error('TELEGRAM_DELIVERY_UNKNOWN signal=%s; inspect Telegram/logs; automatic retry suppressed',
                          event['signal_time'])
         else:
             ledger.finish(key, 'sent')
-            record_entry('SIGNAL_DETECTED', key, event, broker_status)
+            entry_status = 'ENTRY_BLOCKED' if event['action'] == 'ENTRY_BLOCKED' else 'SIGNAL_DETECTED'
+            record_entry(entry_status, key, event, broker_status)
             if audit is not None:
-                audit.write('SIGNAL_DETECTED', key, message)
+                audit.write(entry_status, key, message)
                 audit.write('TELEGRAM_SENT', key)
             if broker_status is not None:
                 logger.info('BROKER_STATE signal=%s status=%s', key, broker_status)
-            logger.info('TELEGRAM_SENT signal=%s %s %s', event['signal_time'], event['side'], event['setup'])
+            if event['action'] == 'ENTRY_BLOCKED':
+                logger.info('TELEGRAM_SENT blocked_entry signal=%s %s %s',
+                            event['signal_time'], event['side'], event['setup'])
+            else:
+                logger.info('TELEGRAM_SENT signal=%s %s %s', event['signal_time'], event['side'], event['setup'])
 
 
 def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False, include_exits=True, mode='paper'):

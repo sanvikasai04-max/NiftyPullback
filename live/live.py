@@ -59,6 +59,8 @@ def decision(completed, opening, previous, profile=engine.PROFILE,options=engine
     for r in audit:
         if r['entry_time']==now and r['decision'] in ('ENTER','SWITCH'):
             actions.append(dict(action='BUY_OPTION',**clean(r)))
+        elif r['entry_time']==now and r['decision']=='AFTER_1430':
+            actions.append(dict(action='ENTRY_BLOCKED',blocked_reason='AFTER_1430',**clean(r)))
     if pos:pos={**pos,'row':clean(pos['row'])}
     return dict(profile=profile,mode='SHADOW_ONLY',as_of=str(ts),actions=actions,position=pos,
                 completed_exits=[dict(action='EXIT',**clean(r)) for r in trades])
