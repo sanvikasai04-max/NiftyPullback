@@ -537,7 +537,8 @@ def main():
             except (FeedError, OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile) as exc:
                 unavailable = isinstance(exc, (FeedUnavailable, FileNotFoundError, pd.errors.EmptyDataError))
                 retry_at = datetime.now(IST)+timedelta(seconds=5) if unavailable else None
-                detail = str(exc) if isinstance(exc, FeedError) else type(exc).__name__
+                detail = str(exc) if isinstance(exc, (FeedError, ValueError)) else type(exc).__name__
+                detail = detail or type(exc).__name__
                 error = (now.strftime('%H:%M'), detail)
                 if error != last_error:
                     logger.warning('WAITING_FOR_FEED %s; retry_in=%ss', detail, 5 if unavailable else a.poll)
