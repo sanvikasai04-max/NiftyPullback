@@ -4,11 +4,15 @@ This launcher needs no other project folder. Keep the existing `data/` folder
 when copying this workspace to the server. Its December 2026 workbook seeds
 the private live workbook; future months are fetched from Dhan.
 
-The root `start_mux.sh` is tracked without credentials because this repository
-is public. Fill in the Dhan and Telegram assignments in that same file on the
-server before starting. Keep your local token values out of Git when updating
-the script. Update the token assignment when Dhan rotates the token. Startup
-never asks for credentials.
+The root `start_mux.sh` loads private runtime values from
+`telegram_listener/runtime.env` in the workspace or its parent directory. This
+supports a listener folder beside the Pullback workspace. Create this ignored file from
+`telegram_listener/runtime.env.example` on the server, then set the Dhan and
+alert-bot credentials there. The Telegram listener updates the Dhan access
+tokens there without editing tracked shell scripts. Keep the file private;
+`start_mux.sh` never asks for credentials.
+The separate Telegram control listener and command setup are documented in
+`telegram_listener/README.md`.
 
 On Debian/Ubuntu, set up the project's Python environment once. The launcher
 uses `.venv/bin/python` for both workers when it is present, even if an older
@@ -74,6 +78,13 @@ circle for marks sent at most once every five minutes. Quote failures do not
 block index signals. The first ask is observed after the delayed signal, not
 a fill price; fees and net P/L are not modeled. Quote baselines are kept in
 `live/state/paper_mark.json` and `live/state/live_mark.json` across restarts.
+
+The active `live/logs/` and `live/state/` folders are kept for the current
+Asia/Kolkata date. Same-day restarts continue appending to that date's logs.
+On the first bot start of a new date, the previous active folders move to
+`currentdate_logs/YYYY-MM-DD/logs/` and `currentdate_logs/YYYY-MM-DD/state/`.
+The broker order state is copied forward into the new active state folder so
+an unfinished order or position is not forgotten during rotation.
 After 15:31 IST on weekdays, the fetch worker makes a separate one-day Dhan
 request from 09:14, saves only today's 09:15 through 15:10 NIFTY OHLC to
 `live/nifty_fetch/one_dayfetch_end_of_day_YYYY-MM-DD.xlsx`, and compares every minute with today's rows in
@@ -85,8 +96,8 @@ and `MISSING_BOTH` identify the result for each minute. The CSV has both sets
 of OHLC and `different_fields` to show which prices differ. One Telegram
 message after 15:30 IST reports matched, mismatched, and missing minute counts;
 a persisted claim prevents a restart or manual rerun from sending it twice.
-This worker reads Dhan data credentials from `start_mux.sh` through
-`run_mux_worker.sh`.
+This worker receives Dhan data credentials from `telegram_listener/runtime.env`
+through `start_mux.sh` and `run_mux_worker.sh`.
 To rerun the audit manually for a date, use
 `bash live/run_mux_worker.sh eod paper --date YYYY-MM-DD` from the bot root.
 Startup sends `PULLBACK + ICT STARTED` to Telegram with the selected mode.

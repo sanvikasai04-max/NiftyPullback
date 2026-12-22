@@ -1,0 +1,6 @@
+.env
+runtime.env
+state/
+*.log
+.runtime-*.tmp
+.offset-*.tmp

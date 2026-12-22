@@ -6,5 +6,7 @@ live/state/
 live/logs/**/*.log
 live/logs/**/*.txt
 live/logs/**/*.jsonl
+live/logs/**/*.csv
+currentdate_logs/
 __pycache__/
 *.pyc
