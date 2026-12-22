@@ -138,6 +138,19 @@ class MonitorTests(unittest.TestCase):
             result = monitor.evaluate(without_previous_open, self.now, 'SMC56', self.previous)
             self.assertEqual(result['source_latest'], '2026-12-11 09:27:00')
 
+    def test_incomplete_previous_day_uses_no_previous_context(self):
+        previous = bars('2026-12-10', 349)
+        raw = pd.concat([previous, self.today], ignore_index=True)
+        def decide(closed, opening, prior, profile, options):
+            self.assertIsNone(prior)
+            return {'profile':profile, 'as_of':str(opening['datetime']),
+                    'actions':[{'action':'BUY_OPTION','signal_time':'09:26',
+                                'entry_time':'09:27','side':'PE','setup':'CORE',
+                                'entry':100.,'sl':110.}]}
+        with patch.object(monitor.adapter, 'decision', side_effect=decide):
+            result = monitor.evaluate(raw, self.now, 'SMC56')
+        self.assertEqual(result['actions'][0]['action'], 'BUY_OPTION')
+
     def test_csv_and_xlsx_dates_and_duplicate_rejection(self):
         with tempfile.TemporaryDirectory() as folder:
             csv = Path(folder)/'data.csv'

@@ -149,14 +149,17 @@ def previous_context(raw, local, history=None):
         if not prior.empty:
             candidates.append(prior.datetime.dt.date.max())
     if not candidates:
-        raise FeedError('Previous complete session is missing; supply --previous-file')
+        return None
     day = max(candidates)
     if (local.date()-day).days <= 4:
         for source in sources:
             group = source[source.datetime.dt.date == day]
             if group.datetime.dt.strftime('%H:%M').tolist() == adapter.engine.EXPECTED:
                 return (float(group.high.max()), float(group.low.min()), float(group.close.iloc[-1]))
-    raise FeedError('Previous complete session is missing; backfill collector history or supply --previous-file')
+    # The backtest uses no previous-day features when the immediately preceding
+    # session is incomplete. Match that live behavior instead of blocking every
+    # current-day entry while the collector history is being repaired.
+    return None
 
 
 def load_previous(explicit, day):
