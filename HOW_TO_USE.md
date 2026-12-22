@@ -82,6 +82,12 @@ command reads `data/nifty_2026_dec_1min.xlsx` (or the matching month in
 historical CSV unchanged. Use `--live-workbook PATH` to select a specific
 completed monthly workbook.
 
+For an in-progress day, the same `--date YYYY-MM-DD --print-entries` command
+reads the available consecutive NIFTY candles and prints completed exits and
+the current open entry with its NIFTY stop. It labels this as a partial live
+snapshot and does not report final daily P/L. Run it again after new candles
+arrive to refresh the snapshot.
+
 The validated December command (`python -B backtest/backtest.py --year 2026 --month 12`) should end with:
 
 ```

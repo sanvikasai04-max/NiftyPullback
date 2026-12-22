@@ -3809,6 +3809,57 @@ def _complete_day_from_workbook(day,data_dir,explicit=None):
         raise ValueError('No complete regular session in workbook: '+('; '.join(incomplete) or str(explicit)))
     return None,incomplete
 
+def _live_day_from_workbook(day, data_dir, explicit=None):
+    import calendar
+    label=f'nifty_{day.year}_{calendar.month_abbr[day.month].lower()}_1min.xlsx'
+    for path in ([Path(explicit)] if explicit else [data_dir/label, ROOT/'live/nifty_fetch'/label]):
+        if not path.is_file():continue
+        frame=pd.read_excel(path,sheet_name='1min',engine='openpyxl')
+        frame.columns=frame.columns.astype(str).str.strip().str.lower()
+        if not {'datetime',*OHLC}.issubset(frame.columns):raise ValueError(f'Workbook lacks NIFTY OHLC: {path}')
+        frame=frame[['datetime',*OHLC]].copy()
+        frame['datetime']=pd.to_datetime(frame.datetime,format='mixed',dayfirst=True,errors='raise')
+        frame=frame[frame.datetime.dt.date==day].sort_values('datetime')
+        labels=frame.datetime.dt.strftime('%H:%M').tolist()
+        valid=(np.isfinite(frame[OHLC].to_numpy(float)).all()
+               and (frame[OHLC]>0).all().all()
+               and (frame.high>=frame[['open','low','close']].max(axis=1)).all()
+               and (frame.low<=frame[['open','high','close']].min(axis=1)).all())
+        if labels and labels==EXPECTED[:len(labels)] and len(labels)<375 and valid:
+            return frame.reset_index(drop=True),path
+    return None,None
+
+def _print_live_day(day, frame, source, paths):
+    sys.path.insert(0,str(ROOT))
+    from live import live as adapter
+    prior,_=sessions(paths)
+    prior=[t for t in prior if t[0]<day.isoformat()]
+    previous=None
+    if prior and (pd.Timestamp(day)-pd.Timestamp(prior[-1][0])).days<=4:
+        g=prior[-1][1]
+        previous=(float(g.high.max()),float(g.low.min()),float(g.close.iloc[-1]))
+    latest=frame.iloc[-1]
+    result=adapter.decision(frame.iloc[:-1].copy(),
+        {'datetime':latest.datetime,'open':float(latest.open)},previous)
+    print(f'LIVE NIFTY SNAPSHOT | {day} | latest candle {latest.datetime:%H:%M} | {source}')
+    for event in result.get('completed_exits',[]):
+        print('ENTRY',event.get('entry_time'),event.get('side'),event.get('setup'),
+              'NIFTY',event.get('entry'),'SL',event.get('sl'))
+        print('EXIT',event.get('exit_time'),event.get('side'),event.get('setup'),
+              'NIFTY',event.get('exit_price'),'reason',event.get('reason'))
+    for event in result['actions']:
+        if event['action']=='BUY_OPTION':
+            print('ENTRY',event.get('entry_time'),event.get('side'),event.get('setup'),
+                  'NIFTY',event.get('entry'),'SL',event.get('sl'))
+    position=result.get('position')
+    if position:
+        row=position['row']
+        print('OPEN ENTRY',row.get('entry_time'),row.get('side'),row.get('setup'),
+              'NIFTY',row.get('entry'),'current SL',position.get('stop'))
+    elif not result.get('completed_exits') and not result['actions']:
+        print('No entries or exits yet.')
+    print('Partial day: completed-candle NIFTY snapshot; final P/L is unavailable.')
+
 def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
@@ -3838,6 +3889,11 @@ def combined_main():
     day_overlay=None
     if a.live_workbook and not a.date:parser.error('--live-workbook requires --date')
     if a.date:
+        try:live_frame,live_source=_live_day_from_workbook(day,a.data_dir,a.live_workbook)
+        except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
+        if live_frame is not None:
+            _print_live_day(day,live_frame,live_source,paths)
+            return
         try:day_overlay,source=_complete_day_from_workbook(day,a.data_dir,a.live_workbook)
         except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
         if day_overlay is not None:
