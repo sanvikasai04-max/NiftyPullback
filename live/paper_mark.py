@@ -79,6 +79,7 @@ class PaperMarker:
         entry_ask, bid = state['first_ask'], quote['bid']
         lines = [f'{mode.upper()} MARK | NIFTY Pullback',
                  f'{"BUY" if direction == 1 else "SELL"} · {row["setup"]}',
+                 f'Entry candle · {row.get("date", "unknown")} {row.get("entry_time", "unknown")} IST',
                  f'NIFTY last close · {spot:.2f} | Entry {float(row["entry"]):.2f} | SL {float(position["stop"]):.2f}',
                  f'Move · {move:+.2f} pts | Best {best:+.2f} pts',
                  f'Option · {state["contract"]["symbol"]} | Qty {state["contract"]["quantity"]}']

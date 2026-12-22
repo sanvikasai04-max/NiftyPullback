@@ -262,6 +262,28 @@ class AlertLedger:
         with self.db:
             self.db.execute('UPDATE alerts SET status=? WHERE id=?', (status, key))
 
+    def status(self, key):
+        row = self.db.execute('SELECT status FROM alerts WHERE id=?', (key,)).fetchone()
+        return row[0] if row else None
+
+
+def paper_entry_confirmed(result, ledger):
+    """Only mark paper positions whose matching ENTRY alert was confirmed sent.
+
+    A complete-day replay can recover an old active position after the feed
+    catches up, even though the entry minute was never evaluated live. The
+    durable alert ledger distinguishes those recovered positions from entries
+    that this monitor actually delivered.
+    """
+    position = result.get('position')
+    if not position or ledger is None:
+        return False
+    row = position.get('row') or {}
+    if any(not row.get(key) for key in ('signal_time', 'side', 'setup')):
+        return False
+    event = {**row, 'action': 'BUY_OPTION'}
+    return ledger.status(event_key(result, event)) == 'sent'
+
 
 def format_ist(value):
     if value is None:
@@ -533,7 +555,7 @@ def main():
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; one completed-candle delivery delay',
                 a.profile, a.dry_run)
     last_stamp, last_error, retry_at, missing_context_logged = None, None, None, None
-    last_mark_sent, last_mark_error = None, None
+    last_mark_sent, last_mark_error, last_mark_suppressed = None, None, None
     try:
         while True:
             now = datetime.now(IST)
@@ -571,25 +593,38 @@ def main():
                         missing_context_logged = now.date()
                     deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit, broker, entry_audit)
                     if marker is not None and result.get('position'):
-                        try:
-                            mark = marker.mark(result)
-                            if mark:
-                                logger.info(mark['text'], extra={'mark_positive': mark['positive']})
-                                seen = datetime.fromisoformat(mark['seen_at'])
-                                if not a.dry_run and (last_mark_sent is None or
-                                        last_mark_sent[0] != mark['identity'] or
-                                        (seen-last_mark_sent[1]).total_seconds() >= 300):
-                                    last_mark_sent = (mark['identity'], seen)
-                                    try:
-                                        adapter.telegram(('\U0001f7e2 ' if mark['positive'] else '\U0001f534 ') + mark['text'])
-                                    except Exception:
-                                        logger.warning('%s_MARK_TELEGRAM_DELIVERY_UNKNOWN', a.mode.upper())
-                                last_mark_error = None
-                        except (OSError, ValueError, KeyError, RuntimeError, requests.RequestException) as exc:
-                            detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
-                            if detail != last_mark_error:
-                                logger.warning('%s_MARK_UNAVAILABLE %s', a.mode.upper(), detail)
-                                last_mark_error = detail
+                        position_row = result['position'].get('row') or {}
+                        position_identity = '|'.join(str(position_row.get(k, ''))
+                                                     for k in ('date', 'entry_time', 'side', 'setup'))
+                        if a.mode == 'paper' and not paper_entry_confirmed(result, ledger):
+                            if position_identity != last_mark_suppressed:
+                                logger.warning('PAPER_MARK_SUPPRESSED entry alert not confirmed signal=%s entry=%s side=%s setup=%s',
+                                               position_row.get('signal_time', 'unknown'),
+                                               position_row.get('entry_time', 'unknown'),
+                                               position_row.get('side', 'unknown'),
+                                               position_row.get('setup', 'unknown'))
+                                last_mark_suppressed = position_identity
+                        else:
+                            last_mark_suppressed = None
+                            try:
+                                mark = marker.mark(result)
+                                if mark:
+                                    logger.info(mark['text'], extra={'mark_positive': mark['positive']})
+                                    seen = datetime.fromisoformat(mark['seen_at'])
+                                    if not a.dry_run and (last_mark_sent is None or
+                                            last_mark_sent[0] != mark['identity'] or
+                                            (seen-last_mark_sent[1]).total_seconds() >= 300):
+                                        last_mark_sent = (mark['identity'], seen)
+                                        try:
+                                            adapter.telegram(('\U0001f7e2 ' if mark['positive'] else '\U0001f534 ') + mark['text'])
+                                        except Exception:
+                                            logger.warning('%s_MARK_TELEGRAM_DELIVERY_UNKNOWN', a.mode.upper())
+                                    last_mark_error = None
+                            except (OSError, ValueError, KeyError, RuntimeError, requests.RequestException) as exc:
+                                detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+                                if detail != last_mark_error:
+                                    logger.warning('%s_MARK_UNAVAILABLE %s', a.mode.upper(), detail)
+                                    last_mark_error = detail
                     last_stamp, last_error, retry_at = expected, None, None
                     logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s',
                                 result['source_latest'], feed.read_at, result['signal_detected_at'], len(result['actions']))
