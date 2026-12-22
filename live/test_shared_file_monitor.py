@@ -83,6 +83,22 @@ class MonitorTests(unittest.TestCase):
         self.assertIn('+10.00 gross | +8.00 net pts',sent[0])
         self.assertIn('+12.00 NIFTY pts',sent[0])
 
+    def test_latest_completed_nifty_candle_checks_active_exit(self):
+        exit_event = {'action':'EXIT','signal_time':'09:20','entry_time':'09:21',
+                      'exit_time':'09:27','side':'CE','setup':'CORE','entry':100.,
+                      'sl':90.,'exit_price':95.,'net':-7.}
+        calls = []
+        def decide(closed, opening, previous, profile, options):
+            calls.append((closed, opening))
+            return {'profile':profile, 'as_of':str(opening['datetime']),
+                    'actions':[], 'position':{'row':{} } if len(calls) == 1 else None,
+                    'completed_exits':[] if len(calls) == 1 else [exit_event]}
+        with patch.object(monitor.adapter, 'decision', side_effect=decide):
+            result = monitor.evaluate(self.raw, self.now, 'SMC56')
+        self.assertEqual(result['actions'], [exit_event])
+        self.assertEqual(calls[1][0].datetime.iloc[-1], pd.Timestamp('2026-12-11 09:27'))
+        self.assertEqual(calls[1][1]['open'], float(self.today.close.iloc[-1]))
+
     def test_recovered_exit_precedes_same_minute_entry(self):
         entry = {'action':'BUY_OPTION','signal_time':'09:26','entry_time':'09:27',
                  'side':'CE','setup':'CORE','entry':100.,'sl':90.}

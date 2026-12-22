@@ -189,6 +189,15 @@ def evaluate(raw, now, profile, history=None):
     # Prefix replay can discover an exit in an earlier completed candle.
     # Return all confirmed exits; the durable ledger suppresses repeats.
     exits = result.pop('completed_exits', [])
+    if result.get('position') and latest.strftime('%H:%M') < '15:29':
+        # The entry replay sees only this candle's open. Replay its completed
+        # NIFTY range separately so an active stop/trail exit is not delayed
+        # until another candle arrives. Never use this replay for new entries.
+        exit_check = adapter.decision(completed.copy(),
+            {'datetime': latest + pd.Timedelta(minutes=1), 'open': float(opening.close)},
+            previous, profile,
+            adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS)
+        exits += exit_check.get('completed_exits', [])
     keys = {event_key(result, e) for e in result['actions']}
     recovered = [e for e in exits if event_key(result, e) not in keys]
     result['actions'] = sorted(recovered + result['actions'],
