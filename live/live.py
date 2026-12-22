@@ -32,7 +32,7 @@ def clean(r):
     keep=('date','signal_time','entry_time','side','setup','reference','entry','sl','reason','net','exit_time','exit_price','decision','mfe','mae')
     return {k:r[k] for k in keep if k in r}
 
-def decision(completed, opening, previous, profile=engine.PROFILE,options=engine.DEFAULT_OPTIONS):
+def decision(completed, opening, previous, profile=engine.PROFILE,options=engine.DEFAULT_OPTIONS,pqs_context=None):
     """Use completed 09:15-to-previous-minute OHLC and observed current-minute open.
     Replay hypothetical index state; this is not actual broker state reconciliation.
     """
@@ -51,7 +51,7 @@ def decision(completed, opening, previous, profile=engine.PROFILE,options=engine
     day=ts.strftime('%Y-%m-%d')
     if profile!= 'CORE' and len(prefix)>=32 and _ICT_BUNDLE is None:
         _ICT_BUNDLE=engine._load_live_quality_model()
-    trades,audit,pos=engine.run_live_session(day,prefix,previous,profile,options=options,bundle=_ICT_BUNDLE)
+    trades,audit,pos=engine.run_live_session(day,prefix,previous,profile,options=options,bundle=_ICT_BUNDLE,pqs_context=pqs_context)
     now=ts.strftime('%H:%M');actions=[]
     # Exit before entry at the same observed minute, consistent with research replay.
     for r in trades:

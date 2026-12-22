@@ -153,6 +153,19 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(result['previous_context'],
                          'UNAVAILABLE latest_prior=2026-12-10 candles=349/375')
 
+    def test_pqs_context_uses_complete_live_workbook_history(self):
+        dates = pd.bdate_range(end='2026-12-18', periods=20)
+        history = pd.concat([bars(str(day.date())) for day in dates[:15]], ignore_index=True)
+        workbook = pd.concat([*(bars(str(day.date())) for day in dates[15:]),
+                              bars('2026-12-21', 349), bars('2026-12-22', 14)], ignore_index=True)
+        context = monitor.live_pqs_context(workbook, history, datetime(2026,12,22).date())
+        self.assertEqual(context, (4., 4.))
+        def decide(closed, opening, previous, profile, options, pqs_context=None):
+            self.assertEqual(pqs_context, (4., 4.))
+            return {'profile':profile, 'as_of':str(opening['datetime']), 'actions':[]}
+        with patch.object(monitor.adapter, 'decision', side_effect=decide):
+            monitor.evaluate(workbook, datetime(2026,12,22,9,28,5,tzinfo=monitor.IST), 'SMC56', history)
+
     def test_csv_and_xlsx_dates_and_duplicate_rejection(self):
         with tempfile.TemporaryDirectory() as folder:
             csv = Path(folder)/'data.csv'

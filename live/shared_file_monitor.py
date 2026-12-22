@@ -168,6 +168,23 @@ def load_previous(explicit, day):
     return SharedFeed().read([Path(p) for p in paths]) if paths else None
 
 
+def live_pqs_context(raw, history, day):
+    """Use complete prior sessions from the live workbook and yearly CSV."""
+    complete = {}
+    for source in (history, raw):
+        if source is None:
+            continue
+        for date, group in source[source.datetime.dt.date < day].groupby(source.datetime.dt.date):
+            if group.datetime.dt.strftime('%H:%M').tolist() == adapter.engine.EXPECTED:
+                complete[date] = group
+    dates = sorted(complete)
+    if len(dates) < 20 or (day - dates[-1]).days > 4:
+        return None
+    recent = [complete[date] for date in dates[-20:]]
+    return (float(np.median([np.mean(g.high.to_numpy()-g.low.to_numpy()) for g in recent])),
+            float(np.median([g.high.max()-g.low.min() for g in recent])))
+
+
 def evaluate(raw, now, profile, history=None):
     local = pd.Timestamp(now.astimezone(IST).replace(tzinfo=None))
     boundary = local.floor('min')
@@ -183,6 +200,7 @@ def evaluate(raw, now, profile, history=None):
     if completed.datetime.tolist() != labels.tolist():
         raise FeedError("Today's candles have gaps; waiting for collector backfill")
     previous = previous_context(raw, local, history)
+    pqs_context = live_pqs_context(raw, history, local.date()) if profile != 'CORE' else None
     prior_rows = raw[raw.datetime.dt.date < local.date()]
     prior_day = prior_rows.datetime.dt.date.max() if not prior_rows.empty else None
     prior_count = int((prior_rows.datetime.dt.date == prior_day).sum()) if prior_day else 0
@@ -191,7 +209,8 @@ def evaluate(raw, now, profile, history=None):
     opening = completed.iloc[-1]
     result = adapter.decision(completed.iloc[:-1].copy(),
         {'datetime': latest, 'open': float(opening.open)}, previous, profile,
-        adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS)
+        adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
+        **({'pqs_context':pqs_context} if pqs_context is not None else {}))
     # Prefix replay can discover an exit in an earlier completed candle.
     # Return all confirmed exits; the durable ledger suppresses repeats.
     exits = result.pop('completed_exits', [])
@@ -202,7 +221,8 @@ def evaluate(raw, now, profile, history=None):
         exit_check = adapter.decision(completed.copy(),
             {'datetime': latest + pd.Timedelta(minutes=1), 'open': float(opening.close)},
             previous, profile,
-            adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS)
+            adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
+            **({'pqs_context':pqs_context} if pqs_context is not None else {}))
         exits += exit_check.get('completed_exits', [])
     keys = {event_key(result, e) for e in result['actions']}
     recovered = [e for e in exits if event_key(result, e) not in keys]
