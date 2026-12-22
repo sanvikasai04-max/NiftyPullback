@@ -19,6 +19,7 @@ import time
 import zipfile
 import numpy as np
 import pandas as pd
+import requests
 import live as adapter
 
 IST = ZoneInfo('Asia/Kolkata')
@@ -231,6 +232,7 @@ def evaluate(raw, now, profile, history=None):
                        0 if e['action'] == 'EXIT' else 1))
     result['confirmed_at'] = now.astimezone(IST).isoformat()
     result['source_latest'] = str(latest)
+    result['mark_spot'] = float(opening.close)
     result['delivery_mode'] = 'COMPLETED_ENTRY_CANDLE_DELAYED_CONFIRMATION'
     result['previous_context'] = ('COMPLETE' if previous is not None else
         f'UNAVAILABLE latest_prior={prior_day or "none"} candles={prior_count}/375')
@@ -483,9 +485,18 @@ def main():
     logger.propagate = False
     formatter = logging.Formatter('%(asctime)s %(levelname)s %(message)s')
     formatter.converter = lambda _: datetime.now(IST).timetuple()
-    for handler in (logging.StreamHandler(sys.stdout),
-                    logging.FileHandler(monitor_dir/f'nifty_monitor_{now:%Y-%m-%d}.log', encoding='utf-8')):
-        handler.setFormatter(formatter)
+    class ConsoleFormatter(logging.Formatter):
+        def format(self, record):
+            line = super().format(record)
+            if sys.stdout.isatty() and str(record.getMessage()).startswith(('PAPER MARK', 'LIVE MARK')):
+                return ('\x1b[32m' if getattr(record, 'mark_positive', False) else '\x1b[31m') + line + '\x1b[0m'
+            return line
+    console = logging.StreamHandler(sys.stdout)
+    file_handler = logging.FileHandler(monitor_dir/f'nifty_monitor_{now:%Y-%m-%d}.log', encoding='utf-8')
+    console_formatter = ConsoleFormatter(formatter._fmt)
+    console_formatter.converter = formatter.converter
+    for handler in (console, file_handler):
+        handler.setFormatter(console_formatter if handler is console else formatter)
         logger.addHandler(handler)
     if not a.dry_run and not (os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID')):
         p.error('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in start_mux.sh, or use --dry-run')
@@ -499,12 +510,19 @@ def main():
     audit.write('MONITOR_STARTED', '-', f'profile={a.profile} | dry_run={a.dry_run}')
     source = ', '.join(str(p) for p in a.file) if a.file else str(a.data_dir or 'shared NIFTY file')
     broker = None
+    marker = None
     if a.mode == 'live':
         from broker import Broker
         broker = Broker(os.environ.get('DHAN_TRADE_CLIENT_ID',''),
                         os.environ.get('DHAN_TRADE_ACCESS_TOKEN',''), a.scrip_master,
                         a.broker_state)
         broker.reconcile()
+    if not a.dry_run:
+        from paper_mark import PaperMarker
+        marker = PaperMarker(a.scrip_master, ROOT/f'live/state/{a.mode}_mark.json',
+                             os.environ.get('DHAN_DATA_CLIENT_ID') or os.environ.get('DHAN_CLIENT_ID') or os.environ.get('DHAN_TRADE_CLIENT_ID'),
+                             os.environ.get('DHAN_DATA_ACCESS_TOKEN') or os.environ.get('DHAN_ACCESS_TOKEN') or os.environ.get('DHAN_TRADE_ACCESS_TOKEN'),
+                             broker_state=a.broker_state if a.mode == 'live' else None)
     announce_start(ledger, adapter.telegram, logger, audit, a.profile, source, a.dry_run, a.include_exits, a.mode)
     if session_phase(now, a.allow_weekend) == 'closed':
         logger.info('SESSION_CLOSED: stop at 15:30 IST; weekends skipped')
@@ -515,6 +533,7 @@ def main():
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; one completed-candle delivery delay',
                 a.profile, a.dry_run)
     last_stamp, last_error, retry_at, missing_context_logged = None, None, None, None
+    last_mark_sent, last_mark_error = None, None
     try:
         while True:
             now = datetime.now(IST)
@@ -551,6 +570,26 @@ def main():
                                        result['previous_context'])
                         missing_context_logged = now.date()
                     deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit, broker, entry_audit)
+                    if marker is not None and result.get('position'):
+                        try:
+                            mark = marker.mark(result)
+                            if mark:
+                                logger.info(mark['text'], extra={'mark_positive': mark['positive']})
+                                seen = datetime.fromisoformat(mark['seen_at'])
+                                if not a.dry_run and (last_mark_sent is None or
+                                        last_mark_sent[0] != mark['identity'] or
+                                        (seen-last_mark_sent[1]).total_seconds() >= 300):
+                                    last_mark_sent = (mark['identity'], seen)
+                                    try:
+                                        adapter.telegram(('\U0001f7e2 ' if mark['positive'] else '\U0001f534 ') + mark['text'])
+                                    except Exception:
+                                        logger.warning('%s_MARK_TELEGRAM_DELIVERY_UNKNOWN', a.mode.upper())
+                                last_mark_error = None
+                        except (OSError, ValueError, KeyError, RuntimeError, requests.RequestException) as exc:
+                            detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+                            if detail != last_mark_error:
+                                logger.warning('%s_MARK_UNAVAILABLE %s', a.mode.upper(), detail)
+                                last_mark_error = detail
                     last_stamp, last_error, retry_at = expected, None, None
                     logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s',
                                 result['source_latest'], feed.read_at, result['signal_detected_at'], len(result['actions']))

@@ -65,6 +65,15 @@ for that minute's request and workbook update. Entry and exit decisions go to
 `live/logs/entries/entries_YYYY-MM-DD.jsonl`, Telegram messages and delivery
 outcomes to `live/logs/telegram/telegram_YYYY-MM-DD.txt`, and monitor status
 to `live/logs/monitor/nifty_monitor_YYYY-MM-DD.log`.
+In paper and live modes, the monitor polls Dhan's best ask/bid once per
+successfully checked minute while an index position is open. `PAPER MARK` or
+`LIVE MARK` lines show the NIFTY move, option symbol, first observed ask,
+current bid, and gross one-lot option movement. Live marks use the broker
+state's contract. The tmux line is green or red; Telegram uses a green or red
+circle for marks sent at most once every five minutes. Quote failures do not
+block index signals. The first ask is observed after the delayed signal, not
+a fill price; fees and net P/L are not modeled. Quote baselines are kept in
+`live/state/paper_mark.json` and `live/state/live_mark.json` across restarts.
 After 15:31 IST on weekdays, the fetch worker makes a separate one-day Dhan
 request from 09:14, saves only today's 09:15 through 15:10 NIFTY OHLC to
 `live/nifty_fetch/one_dayfetch_end_of_day_YYYY-MM-DD.xlsx`, and compares every minute with today's rows in

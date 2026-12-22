@@ -26,7 +26,11 @@ fi
 case "${1:-}" in
   preflight)
     PYTHONPATH="$root_dir${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" -B -c 'import pandas, openpyxl, dhanhq, requests, joblib, sklearn; from backtest.backtest import _load_live_quality_model; _load_live_quality_model()'
-    [[ "$mode" != live ]] || "$python_bin" -B "$script_dir/broker.py" --refresh-master "$script_dir/broker_data/nifty_options.csv"
+    if [[ "$mode" == live ]]; then
+      "$python_bin" -B "$script_dir/broker.py" --refresh-master "$script_dir/broker_data/nifty_options.csv"
+    elif ! "$python_bin" -B "$script_dir/broker.py" --refresh-master "$script_dir/broker_data/nifty_options.csv"; then
+      echo "Paper option marks unavailable until NIFTY option master refresh succeeds; index alerts continue." >&2
+    fi
     echo "NIFTY $mode preflight passed; bundled Excel will only be read."
     ;;
   fetch)
