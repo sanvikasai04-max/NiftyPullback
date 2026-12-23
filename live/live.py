@@ -4,7 +4,7 @@ Re-entry + new selective protection (R1) and ICT_SECOND_ENTRY_AFTER_WIN
 run by default through the shared backtest engine. Maximum two ICT entries/day,
 only one active position. No new runtime flags.
 PQS V3 fixed-schedule primary scoring enabled in shared backtest.py; do not trade blocked virtual positions.
-Existing INDstocks collector must supply completed bars and separately observed open.
+The standalone shadow evaluator uses completed bars and a separately observed open.
 Keep yearly data CSVs current for prior-session volatility. Models through 2026Q4.
 """
 from pathlib import Path
@@ -33,18 +33,18 @@ def clean(r):
     return {k:r[k] for k in keep if k in r}
 
 def decision(completed, opening, previous, profile=engine.PROFILE,options=engine.DEFAULT_OPTIONS,pqs_context=None):
-    """Use completed 09:15-to-previous-minute OHLC and observed current-minute open.
+    """Use completed 09:15-to-previous-minute OHLC and current-minute open estimate.
     Replay hypothetical index state; this is not actual broker state reconciliation.
     """
     ts=pd.Timestamp(opening['datetime']);price=float(opening['open'])
     if ts.tzinfo is not None:ts=ts.tz_convert('Asia/Kolkata').tz_localize(None)
-    if not math.isfinite(price) or price<=0 or ts!=ts.floor('min'):raise ValueError('Invalid observed opening print')
+    if not math.isfinite(price) or price<=0 or ts!=ts.floor('min'):raise ValueError('Invalid current-minute opening price')
     if ts.strftime('%H:%M')<'09:15' or ts.strftime('%H:%M')>'15:29':raise ValueError('Outside regular session')
     if completed.empty:
         if ts.strftime('%H:%M')!='09:15':raise ValueError('Missing completed bars from 09:15')
         return dict(profile=profile,mode='SHADOW_ONLY',as_of=str(ts),actions=[],position=None)
     g=engine.le.eng.se.session(completed)
-    if g.datetime.iloc[-1]+pd.Timedelta(minutes=1)!=ts:raise ValueError('Opening print must immediately follow last completed bar')
+    if g.datetime.iloc[-1]+pd.Timedelta(minutes=1)!=ts:raise ValueError('Entry open must immediately follow last completed bar')
     snapshot={'datetime':ts,'open':price,'high':price,'low':price,'close':price}
     prefix=pd.concat([g[['datetime',*engine.OHLC]],pd.DataFrame([snapshot])],ignore_index=True)
     global _ICT_BUNDLE

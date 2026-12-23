@@ -77,9 +77,9 @@ successfully checked minute while an index position is open. `PAPER MARK` or
 `LIVE MARK` lines show the NIFTY move, option symbol, first observed ask,
 current bid, and gross one-lot option movement. Live marks use the broker
 state's contract. The tmux line is green or red; Telegram uses a green or red
-circle for marks sent at most once every five minutes, with live broker status
+circle for marks sent once per minute, with live broker status
 changes sent sooner. Quote failures do not block index signals. The first ask
-is observed after the delayed signal, not a fill price; fees and net P/L are
+is observed after the entry alert, not a fill price; fees and net P/L are
 not modeled. Quote baselines are kept in
 `live/state/paper_mark.json` and `live/state/live_mark.json` across restarts.
 Entry alerts and marks show the NIFTY candle file update time, monitor read

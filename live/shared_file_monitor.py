@@ -25,6 +25,7 @@ import live as adapter
 IST = ZoneInfo('Asia/Kolkata')
 ROOT = Path(__file__).resolve().parents[1]
 OHLC = ['open', 'high', 'low', 'close']
+MARK_TELEGRAM_INTERVAL_SECONDS = 60
 
 
 class FeedError(ValueError):
@@ -343,33 +344,19 @@ def evaluate(raw, now, profile, history=None):
     prior_rows = raw[raw.datetime.dt.date < local.date()]
     prior_day = prior_rows.datetime.dt.date.max() if not prior_rows.empty else None
     prior_count = int((prior_rows.datetime.dt.date == prior_day).sum()) if prior_day else 0
-    # Only the actual OPEN of the latest completed candle is exposed to the
-    # strategy. Its high/low/close never enter the opening-minute decision.
+    # The collector publishes completed 1-minute candles at the next minute.
+    # Evaluate the latest signal candle now and use its close as the best
+    # available estimate of the next minute's opening price. Waiting for that
+    # next candle to complete would send the entry roughly one minute late.
     opening = completed.iloc[-1]
-    result = adapter.decision(completed.iloc[:-1].copy(),
-        {'datetime': latest, 'open': float(opening.open)}, previous, profile,
+    next_minute = latest + pd.Timedelta(minutes=1)
+    result = adapter.decision(completed.copy(),
+        {'datetime': next_minute, 'open': float(opening.close)}, previous, profile,
         adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
         **({'pqs_context':pqs_context} if pqs_context is not None else {}))
-    # Prefix replay can discover an exit in an earlier completed candle.
-    # Return all confirmed exits; the durable ledger suppresses repeats.
+    # One replay now covers the latest completed bar and the next-minute entry
+    # estimate; the durable ledger suppresses repeated completed exits.
     exits = result.pop('completed_exits', [])
-    if result.get('position') and latest.strftime('%H:%M') < '15:29':
-        # The entry replay sees only this candle's open. Replay its completed
-        # NIFTY range separately so an active stop/trail exit is not delayed
-        # until another candle arrives. Never use this replay for new entries.
-        exit_check = adapter.decision(completed.copy(),
-            {'datetime': latest + pd.Timedelta(minutes=1), 'open': float(opening.close)},
-            previous, profile,
-            adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
-            **({'pqs_context':pqs_context} if pqs_context is not None else {}))
-        checked_exits = exit_check.get('completed_exits', [])
-        exits += checked_exits
-        active_id = position_identity(result['position']['row'])
-        if any(position_identity(event) == active_id for event in checked_exits):
-            result['position'] = None
-        elif (exit_check.get('position') and
-              position_identity(exit_check['position'].get('row') or {}) == active_id):
-            result['position'] = exit_check['position']
     keys = {event_key(result, e) for e in result['actions']}
     recovered = [e for e in exits if event_key(result, e) not in keys]
     result['actions'] = sorted(recovered + result['actions'],
@@ -378,7 +365,7 @@ def evaluate(raw, now, profile, history=None):
     result['confirmed_at'] = now.astimezone(IST).isoformat()
     result['source_latest'] = str(latest)
     result['mark_spot'] = float(opening.close)
-    result['delivery_mode'] = 'COMPLETED_ENTRY_CANDLE_DELAYED_CONFIRMATION'
+    result['delivery_mode'] = 'NEXT_MINUTE_ENTRY_FROM_LAST_COMPLETED_CLOSE'
     result['previous_context'] = ('COMPLETE' if previous is not None else
         f'UNAVAILABLE latest_prior={prior_day or "none"} candles={prior_count}/375')
     return result
@@ -468,6 +455,8 @@ def alert_text(result, event, send_started_at=None, broker_state=None):
              f'Model entry: {event.get("entry_time", "-")} IST']
     if not exiting:
         lines.append(f'Entry finalized: {format_ist(result.get("signal_detected_at", result.get("confirmed_at")))}')
+        if result.get('delivery_mode') == 'NEXT_MINUTE_ENTRY_FROM_LAST_COMPLETED_CLOSE':
+            lines.append('Entry basis: prior completed NIFTY close used as next-minute open estimate')
     if exiting:
         price = float(event['exit_price'])
         gross = (price-entry) * (1 if side == 'CE' else -1)
@@ -476,15 +465,21 @@ def alert_text(result, event, send_started_at=None, broker_state=None):
                   f'Exit  : {event.get("exit_time", "-")} IST (model candle)',
                   f'Best move: {float(event["mfe"]):+.2f} NIFTY pts' if event.get('mfe') is not None else 'Best move: unavailable',
                   f'NIFTY P/L: {gross:+.2f} gross | {float(event["net"]):+.2f} net pts']
+    if result.get('delivery_mode') == 'FAST_COMPLETED_NIFTY_STOP_EXIT':
+        delivery_note = 'Stop checked immediately after fetched completed candle; no intraminute trigger or 15-second fill guarantee.'
+    elif exiting:
+        delivery_note = 'Stop checked on completed NIFTY candles; broker fill can differ from model exit.'
+    elif result.get('delivery_mode') == 'NEXT_MINUTE_ENTRY_FROM_LAST_COMPLETED_CLOSE':
+        delivery_note = 'Latest completed signal candle evaluated for the next minute; prior close estimates its open. Broker fill can differ.'
+    else:
+        delivery_note = 'Delayed completed-candle confirmation; no 15-second fill guarantee.'
     lines += ['Option / Qty / OptFill: see broker state' if live_mode else 'Option / Qty / OptFill: unavailable (index-only feed)',
               'Order / Fill: see Dhan details below' if live_mode else 'Order / Fill: none (paper simulation)',
               f'Data file updated: {format_ist(result.get("source_updated_at"))} (NIFTY candle file local update)',
               f'Data read: {format_ist(result.get("source_read_at"))}',
               f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}',
               f'Telegram send started: {format_ist(send_started_at)}',
-              ('Stop checked immediately after fetched completed candle; no intraminute trigger or 15-second fill guarantee.'
-               if result.get('delivery_mode') == 'FAST_COMPLETED_NIFTY_STOP_EXIT' else
-               'Delayed completed-candle confirmation; no 15-second fill guarantee.')]
+              delivery_note]
     if live_mode:
         if broker_state is None:
             lines += ['Dhan order request: unavailable',
@@ -766,7 +761,7 @@ def main():
         return
     history = None
     history_loaded = False
-    logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; entries use full completed-candle replay; active stops use fast fetched-candle checks',
+    logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; entries use latest completed signal candle with prior-close next-minute open estimate; active stops use fast fetched-candle checks',
                 a.profile, a.dry_run)
     logger.info('ENTRY_TYPES_DISABLED %s', ','.join(adapter.engine.DISABLED_ENTRY_TYPES))
     try:
@@ -884,7 +879,7 @@ def main():
                                     if not a.dry_run and (last_mark_sent is None or
                                             last_mark_sent[0] != mark['identity'] or
                                             last_mark_sent[2] != mark.get('broker_status') or
-                                            (seen-last_mark_sent[1]).total_seconds() >= 300):
+                                            (seen-last_mark_sent[1]).total_seconds() >= MARK_TELEGRAM_INTERVAL_SECONDS):
                                         last_mark_sent = (mark['identity'], seen, mark.get('broker_status'))
                                         try:
                                             adapter.telegram(('\U0001f7e2 ' if mark['positive'] else '\U0001f534 ') + mark['text'])
