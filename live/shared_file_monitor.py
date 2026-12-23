@@ -186,6 +186,96 @@ def live_pqs_context(raw, history, day):
             float(np.median([g.high.max()-g.low.min() for g in recent])))
 
 
+def position_identity(row):
+    return tuple(str(row.get(key, '')) for key in ('date','entry_time','side','setup'))
+
+
+def read_fast_candles(path):
+    """Read the fetcher's tiny latest-candle handoff, without opening XLSX."""
+    try:
+        payload = json.loads(Path(path).read_text(encoding='utf-8'))
+        saved_at = payload['saved_at']
+        pd.Timestamp(saved_at)
+        candles = payload['candles']
+        if not isinstance(candles, list):
+            return None
+        for candle in candles:
+            stamp = pd.Timestamp(candle['datetime'])
+            values = [float(candle[key]) for key in ('open','high','low','close')]
+            if stamp.second != 0 or stamp.microsecond != 0:
+                return None
+            if not np.isfinite(values).all() or min(values) <= 0:
+                return None
+            open_price, high, low, close = values
+            if high < max(open_price, low, close) or low > min(open_price, high, close):
+                return None
+        return payload
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def fast_candle_for(payload, expected):
+    if not payload:
+        return None
+    for candle in payload.get('candles', []):
+        try:
+            if pd.Timestamp(candle['datetime']) == expected:
+                return candle
+        except (TypeError, ValueError, KeyError):
+            return None
+    return None
+
+
+def fast_stop_event(position, candle):
+    """Check one newly fetched completed candle against the already active stop."""
+    if not position or not isinstance(position.get('row'), dict):
+        return None
+    row = position['row']
+    if row.get('side') not in ('CE', 'PE'):
+        return None
+    try:
+        checked = pd.Timestamp(position['checked_through'])
+        stamp = pd.Timestamp(candle['datetime'])
+        if stamp != checked + pd.Timedelta(minutes=1):
+            return None
+        entry = float(row['entry'])
+        stop = float(position.get('stop', row['sl']))
+        open_price = float(candle['open'])
+        adverse = float(candle['low'] if row['side'] == 'CE' else candle['high'])
+    except (TypeError, ValueError, KeyError):
+        return None
+    direction = 1 if row['side'] == 'CE' else -1
+    epsilon = float(getattr(adapter.engine, 'E', 1e-9))
+    if direction * (open_price - stop) <= epsilon:
+        exit_price = open_price
+    elif direction * (adverse - stop) <= epsilon:
+        exit_price = min(stop, open_price) if direction == 1 else max(stop, open_price)
+    else:
+        return None
+    event = {**row, 'action': 'EXIT',
+             'exit_time': stamp.strftime('%H:%M'),
+             'exit_price': float(exit_price),
+             'reason': str(position.get('stop_reason') or 'SL'),
+             'net': round(direction * (exit_price - entry) - 2.0, 2),
+             'mfe': float(position.get('peak', 0.0)),
+             'mae': float(position.get('mae', 0.0))}
+    return event
+
+
+def fast_exit_result(profile, mode, event, payload, candle, detected_at, read_at):
+    stamp = pd.Timestamp(candle['datetime'])
+    return {'profile': profile, 'mode': 'SHADOW_ONLY',
+            'as_of': str(stamp + pd.Timedelta(minutes=1)),
+            'actions': [event], 'position': None,
+            'confirmed_at': detected_at, 'source_latest': str(stamp),
+            'mark_spot': float(candle['close']),
+            'delivery_mode': 'FAST_COMPLETED_NIFTY_STOP_EXIT',
+            'previous_context': 'FAST_STOP_CHECK',
+            'source_updated_at': payload.get('saved_at'),
+            'source_read_at': read_at, 'signal_detected_at': detected_at,
+            'execution_mode': mode}
+
+
 def evaluate(raw, now, profile, history=None):
     local = pd.Timestamp(now.astimezone(IST).replace(tzinfo=None))
     boundary = local.floor('min')
@@ -224,7 +314,14 @@ def evaluate(raw, now, profile, history=None):
             previous, profile,
             adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
             **({'pqs_context':pqs_context} if pqs_context is not None else {}))
-        exits += exit_check.get('completed_exits', [])
+        checked_exits = exit_check.get('completed_exits', [])
+        exits += checked_exits
+        active_id = position_identity(result['position']['row'])
+        if any(position_identity(event) == active_id for event in checked_exits):
+            result['position'] = None
+        elif (exit_check.get('position') and
+              position_identity(exit_check['position'].get('row') or {}) == active_id):
+            result['position'] = exit_check['position']
     keys = {event_key(result, e) for e in result['actions']}
     recovered = [e for e in exits if event_key(result, e) not in keys]
     result['actions'] = sorted(recovered + result['actions'],
@@ -337,7 +434,9 @@ def alert_text(result, event, send_started_at=None, broker_state=None):
               f'Data read: {format_ist(result.get("source_read_at"))}',
               f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}',
               f'Telegram send started: {format_ist(send_started_at)}',
-              'Delayed completed-candle confirmation; no 15-second fill guarantee.']
+              ('Stop checked immediately after fetched completed candle; no intraminute trigger or 15-second fill guarantee.'
+               if result.get('delivery_mode') == 'FAST_COMPLETED_NIFTY_STOP_EXIT' else
+               'Delayed completed-candle confirmation; no 15-second fill guarantee.')]
     if live_mode:
         if broker_state is None:
             lines += ['Dhan order request: unavailable',
@@ -617,8 +716,9 @@ def main():
             ledger.db.close()
         return
     history = None
-    logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; one completed-candle delivery delay',
+    logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; entries use full completed-candle replay; active stops use fast fetched-candle checks',
                 a.profile, a.dry_run)
+    active_position = None
     last_stamp, last_error, retry_at, missing_context_logged = None, None, None, None
     last_mark_sent, last_mark_error, last_mark_suppressed = None, None, None
     try:
@@ -634,29 +734,51 @@ def main():
                 time.sleep(min(a.poll, (retry_at-now).total_seconds()))
                 continue
             try:
-                paths = select_files(a.data_dir, a.file, now.date())
-                raw = feed.read(paths)
                 expected = pd.Timestamp(now.replace(tzinfo=None)).floor('min')-pd.Timedelta(minutes=1)
                 if expected != last_stamp:
-                    if history is None:
-                        history = load_previous(a.previous_file, now.date())
-                    result = evaluate(raw, now, a.profile, history)
-                    # Suppress a slow replay that crossed the cutoff/minute.
-                    finished = datetime.now(IST)
-                    if session_phase(finished, a.allow_weekend) == 'closed':
-                        break
-                    if finished.replace(second=0, microsecond=0) != now.replace(second=0, microsecond=0):
-                        raise FeedError('Minute changed during evaluation; suppressing late decision')
-                    result['source_updated_at'] = feed.updated_at
-                    result['execution_mode'] = a.mode
-                    result['source_read_at'] = feed.read_at
-                    result['signal_detected_at'] = finished.isoformat(timespec='seconds')
-                    result['confirmed_at'] = result['signal_detected_at']
-                    if result['previous_context'].startswith('UNAVAILABLE') and missing_context_logged != now.date():
-                        logger.warning('PREVIOUS_CONTEXT_UNAVAILABLE %s; continuing with current-day NIFTY candles',
-                                       result['previous_context'])
-                        missing_context_logged = now.date()
+                    fast_payload = read_fast_candles(ROOT/'live/state/latest_nifty_candles.json')
+                    fast_read_at = datetime.now(IST).isoformat(timespec='seconds')
+                    fast_candle = fast_candle_for(fast_payload, expected)
+                    stop_position = (broker.index_position() if broker is not None else active_position)
+                    fast_event = fast_stop_event(stop_position, fast_candle) if fast_candle else None
+                    fast_exit = fast_event is not None
+                    if fast_exit:
+                        finished = datetime.now(IST)
+                        if session_phase(finished, a.allow_weekend) == 'closed':
+                            break
+                        result = fast_exit_result(a.profile, a.mode, fast_event, fast_payload,
+                                                  fast_candle, finished.isoformat(timespec='seconds'),
+                                                  fast_read_at)
+                    else:
+                        paths = select_files(a.data_dir, a.file, now.date())
+                        raw = feed.read(paths)
+                        if history is None:
+                            history = load_previous(a.previous_file, now.date())
+                        result = evaluate(raw, now, a.profile, history)
+                        # Suppress a slow full replay that crossed the cutoff/minute.
+                        finished = datetime.now(IST)
+                        if session_phase(finished, a.allow_weekend) == 'closed':
+                            break
+                        if finished.replace(second=0, microsecond=0) != now.replace(second=0, microsecond=0):
+                            raise FeedError('Minute changed during evaluation; suppressing late decision')
+                        result['source_updated_at'] = feed.updated_at
+                        result['execution_mode'] = a.mode
+                        result['source_read_at'] = feed.read_at
+                        result['signal_detected_at'] = finished.isoformat(timespec='seconds')
+                        result['confirmed_at'] = result['signal_detected_at']
+                        if result['previous_context'].startswith('UNAVAILABLE') and missing_context_logged != now.date():
+                            logger.warning('PREVIOUS_CONTEXT_UNAVAILABLE %s; continuing with current-day NIFTY candles',
+                                           result['previous_context'])
+                            missing_context_logged = now.date()
                     deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit, broker, entry_audit)
+                    if fast_exit:
+                        active_position = None
+                    else:
+                        position = result.get('position')
+                        active_position = ({**position, 'checked_through': result['source_latest']}
+                                           if position else None)
+                        if broker is not None and position:
+                            broker.update_index_position(position, result['source_latest'])
                     if marker is not None and result.get('position'):
                         position_row = result['position'].get('row') or {}
                         position_identity = '|'.join(str(position_row.get(k, ''))
@@ -700,8 +822,10 @@ def main():
                                     logger.warning('%s_MARK_UNAVAILABLE %s', a.mode.upper(), detail)
                                     last_mark_error = detail
                     last_stamp, last_error, retry_at = expected, None, None
-                    logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s',
-                                result['source_latest'], feed.read_at, result['signal_detected_at'], len(result['actions']))
+                    logger.info('CHECKED source=%s data_read=%s signal_detected=%s actions=%s route=%s',
+                                result['source_latest'], result.get('source_read_at'),
+                                result['signal_detected_at'], len(result['actions']),
+                                'FAST_EXIT' if fast_exit else 'FULL_REPLAY')
             except (FeedError, OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile) as exc:
                 unavailable = isinstance(exc, (FeedUnavailable, FileNotFoundError, pd.errors.EmptyDataError))
                 retry_at = datetime.now(IST)+timedelta(seconds=5) if unavailable else None

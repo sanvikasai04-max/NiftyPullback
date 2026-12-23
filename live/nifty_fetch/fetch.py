@@ -21,6 +21,7 @@ IST = ZoneInfo('Asia/Kolkata')
 COLUMNS = ['datetime', 'open', 'high', 'low', 'close']
 HERE = Path(__file__).resolve().parent
 LOG_DIR = HERE.parent / 'logs' / 'nifty_fetch'
+LATEST_CANDLES = HERE.parent / 'state' / 'latest_nifty_candles.json'
 
 
 class DhanCandleError(RuntimeError):
@@ -99,6 +100,24 @@ def write_atomic(frame: pd.DataFrame, output: Path):
             os.unlink(temp)
 
 
+def write_latest_candles(rows: pd.DataFrame):
+    """Publish just-saved candles for the live stop check before XLSX parsing."""
+    LATEST_CANDLES.parent.mkdir(parents=True, exist_ok=True)
+    payload = {'saved_at': datetime.now(IST).isoformat(timespec='milliseconds'),
+               'candles': [{'datetime': row.datetime.strftime('%Y-%m-%d %H:%M:%S'),
+                            'open': float(row.open), 'high': float(row.high),
+                            'low': float(row.low), 'close': float(row.close)}
+                           for row in rows.sort_values('datetime').itertuples(index=False)]}
+    fd, temp = tempfile.mkstemp(prefix='.latest-nifty-', suffix='.json', dir=LATEST_CANDLES.parent)
+    os.close(fd)
+    try:
+        Path(temp).write_text(json.dumps(payload, allow_nan=False), encoding='utf-8')
+        os.replace(temp, LATEST_CANDLES)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
 def fetch_once(client, reference: Path, output: Path, now: datetime, on_saved=None, diagnostics=None):
     # At a month/year boundary the monitor needs the previous complete day.
     # Seed a private prior-month copy if this bot was not running then.
@@ -150,6 +169,11 @@ def fetch_once(client, reference: Path, output: Path, now: datetime, on_saved=No
     combined = pd.concat([old, rows], ignore_index=True).sort_values('datetime')
     if combined.datetime.duplicated().any():
         raise ValueError('Overlapping NIFTY candle; workbook left unchanged')
+    try:
+        write_latest_candles(rows)
+    except (OSError, TypeError, ValueError) as exc:
+        if on_saved is not None:
+            on_saved('FAST_HANDOFF_ERROR', error_type=type(exc).__name__)
     write_atomic(combined, output)
     if on_saved is not None:
         for row in rows.sort_values('datetime').itertuples(index=False):

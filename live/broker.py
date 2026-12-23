@@ -223,6 +223,35 @@ class Broker:
             atomic_json(self.path, state)
         return state
 
+    def index_position(self):
+        """Return the last strategy stop snapshot saved for the live option."""
+        state = self._state()
+        if state.get('status') not in ('OPEN', 'OPEN_UNVERIFIED'):
+            return None
+        return state.get('index_position')
+
+    def update_index_position(self, position, checked_through):
+        """Persist the model stop so a fetched candle can be checked immediately."""
+        if not position or not isinstance(position.get('row'), dict):
+            return
+        row = position['row']
+        identity = '|'.join(str(row.get(k, '')) for k in ('date','entry_time','side','setup'))
+        state = self._state()
+        if state.get('identity') != identity or state.get('status') not in ('OPEN', 'OPEN_UNVERIFIED'):
+            return
+        fields = ('date','signal_time','entry_time','side','setup','reference','entry','sl')
+        saved_row = {key: row[key] for key in fields if key in row}
+        saved_row = {key: value.item() if hasattr(value, 'item') else value
+                     for key, value in saved_row.items()}
+        state['index_position'] = {
+            'row': saved_row,
+            'stop': float(position.get('stop', row['sl'])),
+            'stop_reason': str(position.get('stop_reason') or 'SL'),
+            'peak': float(position.get('peak', 0.0)),
+            'mae': float(position.get('mae', 0.0)),
+            'checked_through': str(checked_through)}
+        atomic_json(self.path, state)
+
 
     def _submit(self, state, transaction):
         correlation = state['correlation']

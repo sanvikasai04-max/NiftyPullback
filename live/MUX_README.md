@@ -83,9 +83,14 @@ is observed after the delayed signal, not a fill price; fees and net P/L are
 not modeled. Quote baselines are kept in
 `live/state/paper_mark.json` and `live/state/live_mark.json` across restarts.
 Entry alerts and marks show the NIFTY candle file update time, monitor read
-time, and strategy entry-finalized time. The monitor now checks from the
-minute boundary once per second and evaluates as soon as the new candle is
-saved. These are local file and monitor
+time, and strategy entry-finalized time. The monitor checks from the minute
+boundary once per second. After a completed candle is fetched, it checks an
+active NIFTY stop from a small local candle handoff before opening the workbook
+or replaying the strategy, then requests the live market exit or sends the
+paper exit alert. This fast path applies to exits only; entries keep the full
+strategy evaluation. Because the source is a completed one-minute candle, the
+exit can run immediately after that candle is fetched, but not at the exact
+intraminute crossing. These are local file and monitor
 timestamps; the candle provider does not supply a fetch timestamp. Live alerts
 and marks also show the local broker request/response times, Dhan order ID and
 status, and Dhan order/exchange timestamps when returned. A fill-confirmed
