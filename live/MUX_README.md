@@ -137,6 +137,9 @@ live mode does not start.
 
 The decision uses completed 1 minute candles and is confirmed after the
 entry candle closes, so the broker order is later than the model entry.
+`INTERNAL_BOS_CONTINUATION`, `open_price_pullback_1`, and
+`open_price_pullback_2` are disabled in both live decisions and historical
+backtests. Live startup and yearly backtest output list these disabled entries.
 An index based stop cannot be hosted as an option price stop at Dhan. If
 the feed, monitor, machine, or API becomes unavailable while a live option
 is open, inspect and manage the position manually at Dhan.

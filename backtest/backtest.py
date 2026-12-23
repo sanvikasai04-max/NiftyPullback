@@ -19,8 +19,9 @@ until the ordinary exit or switch. Virtual trades never contribute to actual
 PnL or daily profit locks. No additional command-line settings are required.
 E1-E8 selective profit protection is enabled by default; E4-E8 protect a real
 exit without releasing the original scheduling slot prematurely.
-S7-S10 and refined Type 1/Type 2 continuation entries are enabled. S9-blocked
-first pullbacks are tracked virtually for Type 1, without counting virtual PnL.
+S7-S10 and refined Type 1 failed-pullback continuation are enabled. Type 2
+internal BOS continuation and both open-price pullback entries are disabled.
+S9-blocked first pullbacks are tracked virtually for Type 1, without counting virtual PnL.
 Re-entry + new selective protection: allow at most one additional ML-qualified ICT
 entry, on the original side after the first ICT has closed at a loss.
 R1: reject that retry only when within 3 minutes of exit, original MFE >=20,
@@ -56,7 +57,8 @@ import ownership as _pb_ownership
 _PB_E = _pb_engine.E
 E=1e-6
 
-# Post-SMC56 experimental rules. Enabled by default for SMC56.
+# Post-SMC56 experimental rules. Individual disabled entry types are blocked
+# centrally so live and historical replay cannot accidentally re-enable them.
 from dataclasses import dataclass, replace
 
 @dataclass(frozen=True)
@@ -110,7 +112,7 @@ class StrategyOptions:
 DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
                                   structural_sl="support", enable_ssl6=True,
                                   enable_core_failure_protection=False, max_core_pullbacks=3,
-                                  enable_open_price_pullback_1=True, enable_open_price_pullback_2=True,
+                                  enable_open_price_pullback_1=False, enable_open_price_pullback_2=False,
                                   enable_reversal_near_sl=True,
                                   enable_f1=True, enable_f2=True, enable_f3_f7=True,
                                   # Single-lot strategy: selective entries and profit protection.
@@ -122,12 +124,32 @@ DEFAULT_OPTIONS = StrategyOptions(True, True, True, True,
                                   enable_s7=True, enable_s8=True, enable_e8=True,
                                   enable_s9=True, enable_s10=True,
                                   enable_failed_pullback_continuation=True,
-                                  enable_internal_bos_continuation=True)
+                                  enable_internal_bos_continuation=False)
 CORE_OPTIONS = StrategyOptions()
 EARLY_IFVG_SETUP = 'SMC_NEW_EARLY_IFVG'
 OPEN_PRICE_PULLBACK_1 = 'open_price_pullback_1'
 OPEN_PRICE_PULLBACK_2 = 'open_price_pullback_2'
 OPEN_PRICE_SETUPS = {1: OPEN_PRICE_PULLBACK_1, 2: OPEN_PRICE_PULLBACK_2}
+DISABLED_ENTRY_TYPES = ('INTERNAL_BOS_CONTINUATION', OPEN_PRICE_PULLBACK_1, OPEN_PRICE_PULLBACK_2)
+_DISABLED_ENTRY_TYPE_SET = frozenset(DISABLED_ENTRY_TYPES)
+
+
+def enforce_disabled_entry_types(options):
+    """Apply the shared live/backtest entry-type block to any supplied options."""
+    return replace(options, enable_open_price_pullback_1=False,
+                   enable_open_price_pullback_2=False,
+                   enable_internal_bos_continuation=False)
+
+
+def print_disabled_entry_types():
+    print('DISABLED ENTRY TYPES | ' + ', '.join(DISABLED_ENTRY_TYPES), flush=True)
+
+
+def _is_disabled_entry(row):
+    return (row.get('setup') in _DISABLED_ENTRY_TYPE_SET or
+            row.get('continuation_type') in _DISABLED_ENTRY_TYPE_SET)
+
+
 REVERSAL_NEAR_SL_MAX_ORIGINAL_RISK = 12.0
 REVERSAL_NEAR_SL_MAX_EXTRA = 3.0
 
@@ -1438,6 +1460,7 @@ def _s10_block(data,r):
 CONTINUATION_TYPES=('FAILED_PULLBACK_CONTINUATION','INTERNAL_BOS_CONTINUATION')
 
 def continuation_candidates(day,data,options):
+    options=enforce_disabled_entry_types(options)
     o,h,l,c,t,ix=data;n=len(t)
     result=[]
     # Major and internal wings are separate, causal confirmation windows.
@@ -1700,6 +1723,8 @@ def _research_position_class(base, data, context, options):
 
 
 def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,previous=None,day=None):
+ options=enforce_disabled_entry_types(options)
+ rows=[r for r in rows if not _is_disabled_entry(r)]
  o,h,l,c,t,ix=data;by={};active=None;locked=False;out=[];audit=[];piv=[]
  early_ifvg_used=False;failed_episode=None;range_locked=False
  research_enabled=options.enable_structure_filters or options.enable_profit_e1_e3 or options.enable_profit_e4_e6 or options.enable_e8 or options.enable_failed_pullback_continuation or options.enable_internal_bos_continuation
@@ -2073,6 +2098,7 @@ def _open_scanner(options):
     Existing CLI workers are separate processes; do not use concurrent threads.
     Restore the original engine even if a scan raises an exception.
     """
+    options=enforce_disabled_entry_types(options)
     if not (options.enable_open_price_pullback_1 or options.enable_open_price_pullback_2):
         yield
         return
@@ -2094,6 +2120,7 @@ def _open_scanner(options):
 
 
 def core_candidates(day,g,options=DEFAULT_OPTIONS):
+    options=enforce_disabled_entry_types(options)
     d,rows,_,_=le.eng.candidates(day,g,enable_mss_delay=options.enable_mss_delay)
     if options.enable_open_price_pullback_1 or options.enable_open_price_pullback_2:
         raw=le.eng.se.checkpoint.frame(le.eng.se.session(g),day)
@@ -2357,6 +2384,7 @@ def _merge_strong(day,d,rows,options):
     return rows
 
 def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS):
+    options=enforce_disabled_entry_types(options)
     # Separate passes: rejected OPEN candidates cannot change original CORE.
     original_options=replace(options,enable_open_price_pullback_1=False,
                              enable_open_price_pullback_2=False)
@@ -2374,7 +2402,7 @@ def prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIO
         rows=sorted(rows+extras,key=lambda r:(r['entry_time'],PRI.get(r['setup'],0),r['side']))
     rows=_merge_strong(day,d,rows,options)
     rows=apply_reversal_near_sl(d,rows,options)
-    return d,apply_f1_f2(d,rows,options)
+    return d,[r for r in apply_f1_f2(d,rows,options) if not _is_disabled_entry(r)]
 
 
 def _prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS):
@@ -2450,6 +2478,7 @@ def _prepare_candidates(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTI
     return d,apply_structural_sl(day,g,d,result,options)
 
 def run_session(day,g,previous=None,profile=PROFILE,prefix=False,options=DEFAULT_OPTIONS):
+    options=enforce_disabled_entry_types(options)
     if profile == "CORE": options=CORE_OPTIONS
     # The R18 predicate lives in the packaged integrated engine. Scope the
     # experiment to this session and always restore the original rules.
@@ -2518,7 +2547,7 @@ RULE_COMPARISONS = (
     ('S9 high-vol 15m conflict', 'OFF'),
     ('S10 continuation range trap', 'OFF'),
     ('Type 1 failed pullback', 'OFF'),
-    ('Type 2 internal BOS', 'OFF'),
+    ('Type 2 internal BOS (disabled)', 'OFF'),
 )
 
 def rule_comparison_replays(d, raw_rows, previous, options=DEFAULT_OPTIONS, day=None):
@@ -2594,7 +2623,7 @@ def print_rule_comparisons(comparisons,dates,virtual_by_period,period_size):
     names=('Selective second pullback','HTF OB + MSS','Lock50',
            'Daily +100 lock','14:30 cutoff','F1-F7 filters','F3-F7 order filters',
            'S1-S6 + widened F3/F4','E1-E3 selective locks','E4-E6 protected exits','E7 structural 50% lock',
-           'S7 stagnant pullback','S8 opposing OB extreme','E8 stalled trade BOS','S9 high-vol 15m conflict','S10 continuation range trap','Type 1 failed pullback','Type 2 internal BOS')
+           'S7 stagnant pullback','S8 opposing OB extreme','E8 stalled trade BOS','S9 high-vol 15m conflict','S10 continuation range trap','Type 1 failed pullback','Type 2 internal BOS (disabled)')
     for period in periods+(['TOTAL'] if len(periods)>1 else []):
         selected=[r for day,r in comparisons if period=='TOTAL' or day[:period_size]==period]
         label=date.fromisoformat(period+'-01').strftime('%B %Y') if period_size==7 and period!='TOTAL' else period
@@ -2728,6 +2757,7 @@ def print_report(d,dates,entries=False,tasks=None):
     y,m,day=summary(d,dates)
     if len(dates)<=31:print('\nDAILY\n'+_colored_table(day))
     print('\nMONTHLY\n'+_colored_table(m))
+    print_disabled_entry_types()
     print('\nYEARLY\n'+_colored_table(y))
     if not d.empty:
         setup=d.groupby('setup').net.agg(entries='size',wins=lambda x:int((x>0).sum()),losses=lambda x:int((x<0).sum()),net='sum')
@@ -2870,7 +2900,8 @@ def main():
     options=DEFAULT_OPTIONS
     print('F1-F7 + S1-S10 + widened F3/F4 enabled | Virtual tracking on | Realized P&L only',flush=True)
     print('E1-E8 selective profit protection enabled | E4-E8 preserve original entry scheduling',flush=True)
-    print('Type 1 failed pullback + Type 2 internal BOS | CE and PE | S9 virtual failure seed',flush=True)
+    print('Type 1 failed pullback enabled | Type 2 internal BOS disabled | CE and PE | S9 virtual failure seed',flush=True)
+    print_disabled_entry_types()
     print('SMC56 | SINGLE LOT | Selective PB2 + 5m OB Type B PE | +100 locks +50 gross',flush=True)
     print('14:30 cutoff ON | Daily booked net profit +100: no new entries | Re-entry on valid signals',flush=True)
     print('Rule impact report enabled (separate OHLC replays)',flush=True)
@@ -3675,6 +3706,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
     and one-position ICT scheduler without using the ICT trade's future outcome.
     """
+    options=enforce_disabled_entry_types(options)
     if profile=='CORE':
         return run_session(day,g,previous,profile,prefix=True,options=options)
     d,rows=prepare_candidates(day,g,previous,profile,options)
@@ -3944,6 +3976,7 @@ def combined_main():
                     print('Migrated compatible model from verified previous script; no retraining.',flush=True)
         except Exception as exc:print('Model cache unreadable; retraining:',exc)
     print('EXPERIMENTAL | historical research | in-sample training years 2023–2025',flush=True)
+    print_disabled_entry_types()
     print('Requested report sessions:',len(selected),'Excluded invalid sessions:',excluded,flush=True)
     if bundle is None:
         print('One-time training required: 2023–2025 (model only will be cached).',flush=True)

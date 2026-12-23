@@ -639,6 +639,7 @@ def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False
     message = (f'PULLBACK + ICT STARTED | {mode.upper()}\nStarted: {now:%Y-%m-%d %H:%M:%S} IST\n'
                f'Session: {session_phase(now).upper()}\n'
                f'Profile: {profile}\nHours: 09:14-15:30 IST\n'
+               f'Disabled entries: {", ".join(adapter.engine.DISABLED_ENTRY_TYPES)}\n'
                f'Alerts: {"entries and exits" if include_exits else "entries only"}\n'
                f'Source: {source}\nWaiting for fresh completed candles when data is unavailable.\n' +
                ('LIVE broker orders enabled; NIFTY index signals control exits.' if mode == 'live' else
@@ -767,6 +768,7 @@ def main():
     history_loaded = False
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; entries use full completed-candle replay; active stops use fast fetched-candle checks',
                 a.profile, a.dry_run)
+    logger.info('ENTRY_TYPES_DISABLED %s', ','.join(adapter.engine.DISABLED_ENTRY_TYPES))
     try:
         history = load_previous(a.previous_file, now.date())
         history_loaded = True
