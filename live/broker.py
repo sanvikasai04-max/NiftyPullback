@@ -127,6 +127,22 @@ class Broker:
             raise RuntimeError('Ambiguous broker position')
         return int(matches[0]['netQty']) if matches else 0
 
+    def _unresolved_orders(self, security_id):
+        orders = self._request('GET','/orders')
+        if not isinstance(orders,list):
+            raise RuntimeError('Cannot reconcile broker orders')
+        terminal = {'REJECTED','CANCELLED','TRADED','EXPIRED'}
+        unresolved = []
+        for order in orders:
+            if (str(order.get('securityId')) == security_id and
+                    order.get('exchangeSegment') == 'NSE_FNO' and
+                    order.get('productType') == 'INTRADAY' and
+                    str(order.get('orderStatus','')).upper() not in terminal):
+                unresolved.append({key: order.get(key) for key in
+                                   ('orderId','orderStatus','transactionType','remainingQuantity')
+                                   if order.get(key) is not None})
+        return unresolved
+
     def _order_by_correlation(self, correlation):
         response = self.http.request('GET',API+'/orders/external/'+correlation,timeout=12)
         if response.status_code == 404:
@@ -175,7 +191,9 @@ class Broker:
                                ('orderStatus','dhan_order_status'),
                                ('createTime','dhan_order_created_at'),
                                ('exchangeTime','dhan_order_exchange_at'),
-                               ('updateTime','dhan_order_updated_at')):
+                               ('updateTime','dhan_order_updated_at'),
+                               ('omsErrorCode','dhan_order_error_code'),
+                               ('omsErrorDescription','dhan_order_error')):
             if order.get(source) is not None:
                 state[target] = order[source]
         if (str(order.get('orderStatus','')).upper() == 'TRADED' and
@@ -197,19 +215,49 @@ class Broker:
         if order:
             self._record_order(state, order)
         quantity = self._position_qty(contract['security_id'])
-        if status in ('ENTRY_PENDING','OPEN_UNVERIFIED'):
+        order_status = str((order or {}).get('orderStatus') or state.get('dhan_order_status') or '').upper()
+        state['last_reconciled_at'] = datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(timespec='seconds')
+        state['last_broker_net_qty'] = quantity
+        state['last_broker_order_status'] = order_status or 'UNAVAILABLE'
+        if quantity == 0:
+            unresolved = self._unresolved_orders(contract['security_id'])
+            if not unresolved:
+                previous_state = status
+                if previous_state in ('EXIT_PENDING','EXIT_UNVERIFIED') and order_status == 'TRADED':
+                    reason = 'BOT_EXIT_CONFIRMED'
+                elif previous_state in ('OPEN','OPEN_UNVERIFIED','EXIT_PENDING','EXIT_UNVERIFIED'):
+                    reason = 'POSITION_CLOSED_OUTSIDE_BOT'
+                else:
+                    reason = 'BROKER_POSITION_FLAT'
+                state = {'status':'FLAT',
+                         'last_reconciled_at':datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(timespec='seconds'),
+                         'last_reconcile_reason':reason,
+                         'previous_status':previous_state,
+                         'previous_identity':state.get('identity'),
+                         'previous_order_id':state.get('dhan_order_id'),
+                         'previous_order_status':order_status,
+                         'previous_order_error_code':state.get('dhan_order_error_code'),
+                         'previous_order_error':state.get('dhan_order_error')}
+                atomic_json(self.path,state)
+                return state
+            state['last_reconcile_reason'] = 'POSITION_ZERO_WITH_UNRESOLVED_ORDERS'
+            state['unresolved_orders'] = unresolved
+        if quantity == 0 and state.get('unresolved_orders'):
+            state['last_reconcile_reason'] = 'POSITION_ZERO_WITH_UNRESOLVED_ORDERS'
+        elif status in ('ENTRY_PENDING','OPEN_UNVERIFIED'):
             if order and str(order.get('orderStatus','')).upper() == 'TRADED' and quantity == contract['quantity']:
                 state['status'] = 'OPEN'
-                atomic_json(self.path,state)
-            elif order and str(order.get('orderStatus','')).upper() in ('REJECTED','CANCELLED','EXPIRED') and quantity == 0:
-                state = {'status':'FLAT'}
-                atomic_json(self.path,state)
-        elif status in ('EXIT_PENDING','EXIT_UNVERIFIED'):
-            if order and str(order.get('orderStatus','')).upper() == 'TRADED' and quantity == 0:
-                state = {'status':'FLAT'}
-                atomic_json(self.path,state)
+                state['last_reconcile_reason'] = 'BROKER_POSITION_OPEN'
         elif status == 'OPEN' and quantity != contract['quantity']:
+            state['last_reconcile_reason'] = 'BROKER_POSITION_QUANTITY_MISMATCH'
+            atomic_json(self.path,state)
             raise RuntimeError('Broker position changed outside bot; manual inspection required')
+        else:
+            state['last_reconcile_reason'] = ('BROKER_POSITION_OPEN' if quantity else
+                                              'BROKER_ORDER_NOT_FINAL')
+        if 'unresolved_orders' not in state:
+            state.pop('unresolved_orders', None)
+        atomic_json(self.path,state)
         return state
 
     def refresh_order_details(self):
@@ -224,7 +272,7 @@ class Broker:
         return state
 
     def index_position(self):
-        """Return the last strategy stop snapshot saved for the live option."""
+        """Return the local stop snapshot without adding broker calls to exit checks."""
         state = self._state()
         if state.get('status') not in ('OPEN', 'OPEN_UNVERIFIED'):
             return None

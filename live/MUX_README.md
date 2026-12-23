@@ -140,3 +140,13 @@ entry candle closes, so the broker order is later than the model entry.
 An index based stop cannot be hosted as an option price stop at Dhan. If
 the feed, monitor, machine, or API becomes unavailable while a live option
 is open, inspect and manage the position manually at Dhan.
+Manual Dhan exits are reconciled against the current NIFTY option position
+and that contract's order book. Once Dhan reports zero quantity and no
+unresolved order, the local broker state is cleared to `FLAT`, so a later
+strategy entry is not blocked by an old `OPEN` or `EXIT_UNVERIFIED` record.
+The monitor records a `BROKER_POSITION_RECONCILED_FLAT` event when it sees
+that transition.
+If Telegram refuses `/bot1 stop` or a mode switch because the broker is not
+confirmed flat, it sends the last Dhan quantity, order state, and rejection or
+reconciliation detail when available. Each refusal is appended to
+`live/logs/telegram/control_YYYY-MM-DD.jsonl` for review.

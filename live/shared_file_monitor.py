@@ -829,6 +829,20 @@ def main():
                             logger.warning('PREVIOUS_CONTEXT_UNAVAILABLE %s; continuing with current-day NIFTY candles',
                                            result['previous_context'])
                             missing_context_logged = now.date()
+                    if (broker is not None and not any(
+                            event.get('action') in ('BUY_OPTION','EXIT')
+                            for event in result['actions'])):
+                        try:
+                            prior_broker_state = broker._state()
+                            reconciled_state = broker.reconcile()
+                            if (str(prior_broker_state.get('status', '')).upper() != 'FLAT' and
+                                    str(reconciled_state.get('status', '')).upper() == 'FLAT'):
+                                logger.info('BROKER_POSITION_RECONCILED_FLAT reason=%s prior_status=%s order_id=%s',
+                                            reconciled_state.get('last_reconcile_reason', 'UNKNOWN'),
+                                            prior_broker_state.get('status', 'UNKNOWN'),
+                                            prior_broker_state.get('dhan_order_id', 'unavailable'))
+                        except (OSError, ValueError, RuntimeError, requests.RequestException) as exc:
+                            logger.warning('BROKER_RECONCILE_UNAVAILABLE reason=%s', type(exc).__name__)
                     deliver(result, ledger, adapter.telegram, logger, a.dry_run, a.include_exits, audit, broker, entry_audit)
                     if fast_exit:
                         active_position = None

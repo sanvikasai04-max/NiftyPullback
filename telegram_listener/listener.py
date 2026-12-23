@@ -6,12 +6,15 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 HERE = Path(__file__).resolve().parent
@@ -101,15 +104,99 @@ def bot_status() -> tuple[str, str | None]:
     return 'running', mode.stdout.strip()
 
 
-def broker_state() -> str:
+def broker_state_info() -> tuple[str, dict]:
     path = ROOT / 'live' / 'state' / 'broker_order.json'
     if not path.exists():
-        return 'FLAT'
+        return 'FLAT', {'source': 'no_local_broker_state'}
     try:
         state = json.loads(path.read_text(encoding='utf-8'))
-        return str(state.get('status', 'UNKNOWN')).upper()
+        local_status = str(state.get('status', 'UNKNOWN')).upper()
     except (OSError, ValueError, TypeError):
-        return 'UNKNOWN'
+        return 'UNKNOWN', {'reconcile_error': 'local_state_unreadable'}
+
+    def summary(saved: dict) -> dict:
+        keys = ('last_reconciled_at', 'last_reconcile_reason', 'last_broker_net_qty',
+                'last_broker_order_status', 'dhan_order_id', 'dhan_order_status',
+                'dhan_order_error_code', 'dhan_order_error', 'unresolved_orders',
+                'previous_order_id', 'previous_order_status',
+                'previous_order_error_code', 'previous_order_error')
+        return {key: saved[key] for key in keys if saved.get(key) is not None}
+
+    if local_status == 'FLAT':
+        return local_status, summary(state)
+    try:
+        trade_env = read_env(RUNTIME_ENV)
+        client_id = os.environ.get('DHAN_TRADE_CLIENT_ID') or trade_env.get('DHAN_TRADE_CLIENT_ID', '')
+        token = os.environ.get('DHAN_TRADE_ACCESS_TOKEN') or trade_env.get('DHAN_TRADE_ACCESS_TOKEN', '')
+        if not client_id or not token:
+            return local_status, {**summary(state), 'reconcile_error': 'trade_credentials_unavailable'}
+        root_text = str(ROOT)
+        if root_text not in sys.path:
+            sys.path.insert(0, root_text)
+        from live.broker import Broker
+        broker = Broker(client_id, token, ROOT/'live/broker_data/nifty_options.csv', path)
+        reconciled = broker.reconcile()
+        return str(reconciled.get('status', 'UNKNOWN')).upper(), summary(reconciled)
+    except Exception as exc:
+        # A failed broker check must keep the existing non-FLAT state blocking.
+        try:
+            latest = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(latest, dict):
+                state = latest
+                local_status = str(state.get('status', local_status)).upper()
+        except (OSError, ValueError, TypeError):
+            pass
+        reason = ' '.join(str(exc).split())[:240] or type(exc).__name__
+        return local_status, {**summary(state), 'reconcile_error': reason}
+
+
+def broker_state() -> str:
+    """Compatibility wrapper for callers that only need the state value."""
+    return broker_state_info()[0]
+
+
+def log_control_refusal(action: str, status: str, details: dict) -> Path:
+    now = datetime.now(ZoneInfo('Asia/Kolkata'))
+    directory = ROOT / 'live' / 'logs' / 'telegram'
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f'control_{now:%Y-%m-%d}.jsonl'
+    record = {'at': now.isoformat(timespec='seconds'), 'event': 'LIVE_CONTROL_REFUSED',
+              'action': action, 'broker_state': status, 'details': details}
+    with path.open('a', encoding='utf-8') as stream:
+        stream.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+    return path
+
+
+def refusal_message(action: str, status: str, details: dict, log_path: Path | None) -> str:
+    parts = [f'Refusing {action}: Dhan broker state is not confirmed FLAT.',
+             f'Local state: {status}.']
+    quantity = details.get('last_broker_net_qty')
+    if quantity is not None:
+        parts.append(f'Dhan net quantity: {quantity}.')
+    order_status = details.get('last_broker_order_status') or details.get('dhan_order_status')
+    if order_status:
+        order_id = details.get('dhan_order_id') or details.get('previous_order_id')
+        parts.append(f'Last order: {order_status}' + (f' (ID {order_id}).' if order_id else '.'))
+    order_error = details.get('dhan_order_error') or details.get('previous_order_error')
+    error_code = details.get('dhan_order_error_code') or details.get('previous_order_error_code')
+    if order_error or error_code:
+        parts.append('Dhan rejection: ' + ' '.join(
+            str(value) for value in (error_code, order_error) if value)[:300] + '.')
+    unresolved = details.get('unresolved_orders')
+    if unresolved:
+        statuses = ', '.join(str(order.get('orderStatus', 'UNKNOWN')) for order in unresolved[:5])
+        parts.append(f'Unresolved Dhan order(s): {statuses}.')
+    reason = details.get('last_reconcile_reason')
+    if reason:
+        parts.append(f'Reconcile: {reason}.')
+    reconcile_error = details.get('reconcile_error')
+    if reconcile_error:
+        parts.append(f'Dhan check issue: {reconcile_error}.')
+    if log_path is not None:
+        parts.append(f'Details logged: {log_path}.')
+    else:
+        parts.append('The control log could not be written; inspect listener permissions.')
+    return ' '.join(parts)
 
 
 class TelegramAPI:
@@ -149,6 +236,18 @@ class Listener:
         except RuntimeError:
             print('Telegram reply failed.', flush=True)
 
+    def require_flat_broker(self, action: str, chat_id: int) -> bool:
+        status, details = broker_state_info()
+        if status == 'FLAT':
+            return True
+        try:
+            log_path = log_control_refusal(action, status, details)
+        except OSError as exc:
+            print(f'Could not write live-control refusal log: {type(exc).__name__}', flush=True)
+            log_path = None
+        self.send(chat_id, refusal_message(action, status, details, log_path))
+        return False
+
     def start_mode(self, mode: str, chat_id: int) -> None:
         state, current = bot_status()
         if state == 'unknown':
@@ -157,11 +256,9 @@ class Listener:
         if state == 'running' and current == mode:
             self.send(chat_id, f'Pullback is already running in {mode} mode.')
             return
-        if mode == 'live' and broker_state() != 'FLAT':
-            self.send(chat_id, 'Refusing live start: broker state is not FLAT. Check Dhan and broker_order.json first.')
+        if mode == 'live' and not self.require_flat_broker('start live mode', chat_id):
             return
-        if state == 'running' and current == 'live' and broker_state() != 'FLAT':
-            self.send(chat_id, 'Refusing to stop live mode: broker state is not FLAT. Check Dhan and broker_order.json first.')
+        if state == 'running' and current == 'live' and not self.require_flat_broker('switch from live mode', chat_id):
             return
         if state == 'running':
             try:
@@ -190,8 +287,7 @@ class Listener:
         if state == 'stopped':
             self.send(chat_id, 'Pullback is already stopped.')
             return
-        if mode == 'live' and broker_state() != 'FLAT':
-            self.send(chat_id, 'Refusing to stop live mode: broker state is not FLAT. Check Dhan and broker_order.json first.')
+        if mode == 'live' and not self.require_flat_broker('stop live mode', chat_id):
             return
         try:
             stopped = run_process(['bash', str(ROOT / 'stop_mux.sh')], timeout=20)
