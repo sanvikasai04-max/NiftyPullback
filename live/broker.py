@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -18,6 +19,9 @@ import requests
 
 API = 'https://api.dhan.co/v2'
 MASTER_URL = 'https://images.dhan.co/api-data/api-scrip-master.csv'
+# Change this to 0.0 to return to ATM selection. Calls use ATM + offset;
+# puts use ATM - offset so both selections are out of the money.
+OPTION_OTM_OFFSET_POINTS = 100.0
 
 
 def refresh_nifty_master(path: Path, session=None):
@@ -49,6 +53,11 @@ def refresh_nifty_master(path: Path, session=None):
 
 
 def resolve_atm(master: Path, spot: float, side: str, day: str):
+    if side not in ('CE', 'PE'):
+        raise ValueError('Option side must be CE or PE')
+    offset = float(OPTION_OTM_OFFSET_POINTS)
+    if not math.isfinite(offset) or offset < 0:
+        raise ValueError('OPTION_OTM_OFFSET_POINTS must be a non-negative number')
     frame = pd.read_csv(master, dtype=str)
     required = {'SEM_EXM_EXCH_ID','SEM_SEGMENT','SEM_INSTRUMENT_NAME','SEM_TRADING_SYMBOL',
                 'SEM_OPTION_TYPE','SEM_EXPIRY_DATE','SEM_STRIKE_PRICE','SEM_LOT_UNITS','SEM_SMST_SECURITY_ID'}
@@ -66,7 +75,10 @@ def resolve_atm(master: Path, spot: float, side: str, day: str):
     eligible['strike'] = strike[mask]
     nearest = eligible.expiry.min()
     eligible = eligible[eligible.expiry.eq(nearest)].copy()
-    eligible['distance'] = (eligible.strike - spot).abs()
+    eligible['spot_distance'] = (eligible.strike - float(spot)).abs()
+    atm_strike = float(eligible.sort_values(['spot_distance','strike']).iloc[0].strike)
+    target_strike = atm_strike + offset if side == 'CE' else atm_strike - offset
+    eligible['distance'] = (eligible.strike - target_strike).abs()
     row = eligible.sort_values(['distance','strike']).iloc[0]
     lot = float(row.SEM_LOT_UNITS)
     if not lot.is_integer() or lot <= 0 or not str(row.SEM_SMST_SECURITY_ID).isdigit():
@@ -122,6 +134,56 @@ class Broker:
         response.raise_for_status()
         return response.json()
 
+    def _trade_fill(self, order_id):
+        """Return completed fill details when Dhan has recorded trade rows."""
+        try:
+            response = self._request('GET', '/trades/'+str(order_id))
+        except Exception:
+            # Order state remains useful if Dhan's trade book is temporarily
+            # unavailable. The alert will report the fill time as unavailable.
+            return None
+        rows = response.get('data') if isinstance(response, dict) and 'data' in response else response
+        if isinstance(rows, dict):
+            rows = [rows]
+        if not isinstance(rows, list):
+            return None
+        rows = [row for row in rows if isinstance(row, dict)]
+        if not rows:
+            return None
+        try:
+            fills = [(int(float(row.get('tradedQuantity') or row.get('filledQty') or 0)),
+                      float(row.get('tradedPrice') or row.get('averageTradedPrice') or 0))
+                     for row in rows]
+        except (TypeError, ValueError):
+            return None
+        quantity = sum(qty for qty, _ in fills)
+        notional = sum(qty * price for qty, price in fills)
+        # Dhan describes exchangeTime as when the order reached the exchange,
+        # not when it traded. On a completed trade row, updateTime is the
+        # closest provider timestamp available for the final order activity.
+        stamps = [row.get('updateTime') for row in rows]
+        stamps = [stamp for stamp in stamps if stamp]
+        if quantity <= 0 or not stamps:
+            return None
+        return {'last_trade_update_at': max(stamps), 'quantity': quantity,
+                'average_price': notional / quantity if notional > 0 else None}
+
+    def _record_order(self, state, order):
+        if not isinstance(order, dict):
+            return
+        for source, target in (('orderId','dhan_order_id'),
+                               ('orderStatus','dhan_order_status'),
+                               ('createTime','dhan_order_created_at'),
+                               ('exchangeTime','dhan_order_exchange_at'),
+                               ('updateTime','dhan_order_updated_at')):
+            if order.get(source) is not None:
+                state[target] = order[source]
+        if (str(order.get('orderStatus','')).upper() == 'TRADED' and
+                state.get('dhan_order_id') and not state.get('dhan_fill')):
+            fill = self._trade_fill(state['dhan_order_id'])
+            if fill is not None:
+                state['dhan_fill'] = fill
+
     def _state(self):
         return json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else {'status':'FLAT'}
 
@@ -132,6 +194,8 @@ class Broker:
             return state
         contract = state['contract']
         order = self._order_by_correlation(state['correlation'])
+        if order:
+            self._record_order(state, order)
         quantity = self._position_qty(contract['security_id'])
         if status in ('ENTRY_PENDING','OPEN_UNVERIFIED'):
             if order and str(order.get('orderStatus','')).upper() == 'TRADED' and quantity == contract['quantity']:
@@ -146,6 +210,17 @@ class Broker:
                 atomic_json(self.path,state)
         elif status == 'OPEN' and quantity != contract['quantity']:
             raise RuntimeError('Broker position changed outside bot; manual inspection required')
+        return state
+
+    def refresh_order_details(self):
+        """Refresh displayed order/fill timing without changing position state."""
+        state = self._state()
+        if state['status'] == 'FLAT':
+            return state
+        order = self._order_by_correlation(state['correlation'])
+        if order:
+            self._record_order(state, order)
+            atomic_json(self.path, state)
         return state
 
 
@@ -179,9 +254,13 @@ class Broker:
             state = {'status':'ENTRY_PENDING','identity':identity,'contract':contract,'correlation':correlation}
             atomic_json(self.path,state)
             try:
-                self._submit(state,'BUY')
+                state['order_request_started_at'] = datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(timespec='seconds')
+                atomic_json(self.path,state)
+                order = self._submit(state,'BUY')
             except Exception:
                 raise RuntimeError('Entry order state uncertain; inspect Dhan before continuing') from None
+            state['order_response_received_at'] = datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(timespec='seconds')
+            self._record_order(state, order)
             state['status'] = 'OPEN_UNVERIFIED'
             atomic_json(self.path,state)
             return state
@@ -202,11 +281,21 @@ class Broker:
                 raise RuntimeError('Broker quantity differs from one lot; manual inspection required')
             state['status']='EXIT_PENDING'
             state['correlation']='PX'+hashlib.sha256(identity.encode()).hexdigest()[:25]
+            state['order_request_started_at'] = datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(timespec='seconds')
+            state.pop('order_response_received_at', None)
+            state.pop('dhan_order_id', None)
+            state.pop('dhan_order_status', None)
+            state.pop('dhan_order_created_at', None)
+            state.pop('dhan_order_exchange_at', None)
+            state.pop('dhan_order_updated_at', None)
+            state.pop('dhan_fill', None)
             atomic_json(self.path,state)
             try:
-                self._submit(state,'SELL')
+                order = self._submit(state,'SELL')
             except Exception:
                 raise RuntimeError('Exit order state uncertain; inspect Dhan immediately') from None
+            state['order_response_received_at'] = datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(timespec='seconds')
+            self._record_order(state, order)
             state['status']='EXIT_UNVERIFIED'
             atomic_json(self.path,state)
             return state

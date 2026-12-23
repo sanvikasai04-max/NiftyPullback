@@ -43,9 +43,12 @@ before starting a fresh session the next trading day.
 Use `bash start_mux.sh live` only when you want real broker orders. The
 launcher prompts for a mode when run interactively with no argument.
 It starts a NIFTY fetch window and a mode window in one tmux session. Paper
-sends Telegram only. Live mode buys one listed lot of the nearest expiry ATM
-NIFTY option and exits when the strategy's NIFTY index exit or trailing
-condition is confirmed.
+sends Telegram only. Live mode buys one listed lot of the nearest expiry
+NIFTY option at the strike selected by `OPTION_OTM_OFFSET_POINTS` in
+`live/broker.py`. It is currently 100 points OTM: CE uses ATM + 100 and PE
+uses ATM - 100. Set the declaration to `0.0` to return to ATM. Paper option
+marks use the same selector. The bot exits when the strategy's NIFTY index
+exit or trailing condition is confirmed.
 
 The fetcher requests only security ID 13, interval 1, with `oi=False`. It
 stores datetime, open, high, low, and close in
@@ -74,10 +77,24 @@ successfully checked minute while an index position is open. `PAPER MARK` or
 `LIVE MARK` lines show the NIFTY move, option symbol, first observed ask,
 current bid, and gross one-lot option movement. Live marks use the broker
 state's contract. The tmux line is green or red; Telegram uses a green or red
-circle for marks sent at most once every five minutes. Quote failures do not
-block index signals. The first ask is observed after the delayed signal, not
-a fill price; fees and net P/L are not modeled. Quote baselines are kept in
+circle for marks sent at most once every five minutes, with live broker status
+changes sent sooner. Quote failures do not block index signals. The first ask
+is observed after the delayed signal, not a fill price; fees and net P/L are
+not modeled. Quote baselines are kept in
 `live/state/paper_mark.json` and `live/state/live_mark.json` across restarts.
+Entry alerts and marks show the NIFTY candle file update time, monitor read
+time, and strategy entry-finalized time. The monitor now checks from the
+minute boundary once per second and evaluates as soon as the new candle is
+saved. These are local file and monitor
+timestamps; the candle provider does not supply a fetch timestamp. Live alerts
+and marks also show the local broker request/response times, Dhan order ID and
+status, and Dhan order/exchange timestamps when returned. A fill-confirmed
+status and Dhan trade update time appear only after Dhan reports `TRADED` and
+its trade book returns trade details. The shown Dhan trade update time is the
+latest timestamp the public API provides for the trade record; Dhan does not
+provide a dedicated fill timestamp in this response. Otherwise the alert says
+that fill is not confirmed. Paper alerts and marks do not include broker
+order details.
 
 The active `live/logs/` and `live/state/` folders are kept for the current
 Asia/Kolkata date. Same-day restarts continue appending to that date's logs.

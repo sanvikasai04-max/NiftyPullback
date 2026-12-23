@@ -293,7 +293,7 @@ def format_ist(value):
     return stamp.strftime('%Y-%m-%d %H:%M:%S IST')
 
 
-def alert_text(result, event, send_started_at=None):
+def alert_text(result, event, send_started_at=None, broker_state=None):
     live_mode = result.get('execution_mode') == 'live'
     if event['action'] == 'ENTRY_BLOCKED':
         side = event['side']
@@ -321,6 +321,8 @@ def alert_text(result, event, send_started_at=None):
              f'Risk  : {abs(entry-sl):.2f} pts',
              f'Signal: {result["as_of"][:10]} {event["signal_time"]}:00 IST',
              f'Model entry: {event.get("entry_time", "-")} IST']
+    if not exiting:
+        lines.append(f'Entry finalized: {format_ist(result.get("signal_detected_at", result.get("confirmed_at")))}')
     if exiting:
         price = float(event['exit_price'])
         gross = (price-entry) * (1 if side == 'CE' else -1)
@@ -330,12 +332,45 @@ def alert_text(result, event, send_started_at=None):
                   f'Best move: {float(event["mfe"]):+.2f} NIFTY pts' if event.get('mfe') is not None else 'Best move: unavailable',
                   f'NIFTY P/L: {gross:+.2f} gross | {float(event["net"]):+.2f} net pts']
     lines += ['Option / Qty / OptFill: see broker state' if live_mode else 'Option / Qty / OptFill: unavailable (index-only feed)',
-              'Order / Fill: verify Dhan status' if live_mode else 'Order / Fill: none (paper simulation)',
-              f'Data file updated: {format_ist(result.get("source_updated_at"))}',
+              'Order / Fill: see Dhan details below' if live_mode else 'Order / Fill: none (paper simulation)',
+              f'Data file updated: {format_ist(result.get("source_updated_at"))} (NIFTY candle file local update)',
               f'Data read: {format_ist(result.get("source_read_at"))}',
               f'Signal detected: {format_ist(result.get("signal_detected_at", result["confirmed_at"]))}',
               f'Telegram send started: {format_ist(send_started_at)}',
               'Delayed completed-candle confirmation; no 15-second fill guarantee.']
+    if live_mode:
+        if broker_state is None:
+            lines += ['Dhan order request: unavailable',
+                      'Dhan order status: unavailable',
+                      'Dhan fill time: unavailable']
+        else:
+            contract = broker_state.get('contract') or {}
+            if contract:
+                lines.append(f'Contract: {contract.get("symbol", "unknown")} | qty {contract.get("quantity", "unknown")}')
+            lines.append(f'Broker state: {broker_state.get("status", "unavailable")}')
+            order_status = broker_state.get('dhan_order_status')
+            order_id = broker_state.get('dhan_order_id')
+            lines += [f'Broker request started: {format_ist(broker_state.get("order_request_started_at"))}',
+                      f'Broker response received: {format_ist(broker_state.get("order_response_received_at"))}',
+                      f'Dhan order: {order_status or "status unavailable"}' +
+                      (f' | ID {order_id}' if order_id else '')]
+            if broker_state.get('dhan_order_created_at'):
+                lines.append(f'Dhan order created: {format_ist(broker_state["dhan_order_created_at"])}')
+            if broker_state.get('dhan_order_exchange_at'):
+                lines.append(f'Dhan reached exchange: {format_ist(broker_state["dhan_order_exchange_at"])}')
+            fill = broker_state.get('dhan_fill')
+            if str(order_status or '').upper() == 'TRADED':
+                if fill:
+                    fill_line = f'Dhan fill confirmed | Dhan trade update: {format_ist(fill.get("last_trade_update_at"))}'
+                    if fill.get('quantity') is not None:
+                        fill_line += f' | Qty {int(fill["quantity"])}'
+                    if fill.get('average_price') is not None:
+                        fill_line += f' | Avg {float(fill["average_price"]):.2f}'
+                    lines.append(fill_line)
+                else:
+                    lines.append('Dhan fill confirmed; trade timestamp unavailable')
+            else:
+                lines.append('Dhan fill: not confirmed at alert time')
     return '\n'.join(lines)
 
 
@@ -361,24 +396,30 @@ class EntryAudit:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
 
-    def write(self, status, key, result, event, broker_status=None):
+    def write(self, status, key, result, event, broker_status=None, broker_state=None):
         now = datetime.now(IST)
         record = {'logged_at': now.isoformat(timespec='seconds'), 'status': status,
                   'id': key, 'mode': result.get('execution_mode', 'paper'),
                   'profile': result['profile'], 'event': event}
         if broker_status is not None:
             record['broker_status'] = broker_status
+        if broker_state is not None:
+            record['broker_timing'] = {name: broker_state[name] for name in (
+                'order_request_started_at', 'order_response_received_at',
+                'dhan_order_id', 'dhan_order_status', 'dhan_order_created_at',
+                'dhan_order_exchange_at', 'dhan_order_updated_at', 'dhan_fill')
+                if name in broker_state}
         path = self.directory/f'entries_{now:%Y-%m-%d}.jsonl'
         with path.open('a', encoding='utf-8', newline='\n') as stream:
             stream.write(json.dumps(record, default=adapter.encode, allow_nan=False)+'\n')
 
 
 def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, audit=None, broker=None, entry_audit=None):
-    def record_entry(status, key, event, broker_status=None):
+    def record_entry(status, key, event, broker_status=None, broker_state=None):
         if entry_audit is None:
             return
         try:
-            entry_audit.write(status, key, result, event, broker_status)
+            entry_audit.write(status, key, result, event, broker_status, broker_state)
         except (OSError, ValueError, TypeError) as exc:
             logger.error('ENTRY_LOG_FAILED signal=%s reason=%s', key, type(exc).__name__)
 
@@ -386,8 +427,8 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
         if event['action'] == 'EXIT' and not include_exits:
             continue
         key = event_key(result, event)
-        message = alert_text(result, event, datetime.now(IST).isoformat(timespec='seconds'))
         broker_status = None
+        broker_state = None
         if event['action'] == 'ENTRY_BLOCKED':
             logger.warning('ENTRY_BLOCKED_AFTER_1430 signal=%s entry=%s side=%s setup=%s no_broker_order=true',
                            event.get('signal_time'), event.get('entry_time'),
@@ -398,18 +439,17 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
             try:
                 order_state = broker.handle(result, event)
                 broker_status = order_state['status']
+                broker_state = order_state
                 if order_state.get('ignored'):
                     continue
-                contract = order_state.get('contract')
-                if contract:
-                    message += (f'\nContract: {contract["symbol"]} | qty {contract["quantity"]}'
-                                f'\nBroker state: {order_state["status"]} (verify Dhan fill)')
             except Exception as exc:
                 record_entry('BROKER_BLOCKED', key, event)
                 logger.error('BROKER_BLOCKED signal=%s reason=%s', key, exc)
                 raise
+        send_started_at = datetime.now(IST).isoformat(timespec='seconds')
+        message = alert_text(result, event, send_started_at, broker_state)
         if dry_run:
-            record_entry('DRY_RUN', key, event, broker_status)
+            record_entry('DRY_RUN', key, event, broker_status, broker_state)
             if audit is not None:
                 audit.write('DRY_RUN_NOT_SENT', key, message)
             logger.info('DRY_RUN signal=%s', json.dumps(event, default=adapter.encode))
@@ -425,7 +465,7 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
             # A timeout may still mean Telegram accepted the message.
             ledger.finish(key, 'delivery_unknown')
             entry_status = 'ENTRY_BLOCKED' if event['action'] == 'ENTRY_BLOCKED' else 'SIGNAL_DETECTED'
-            record_entry(entry_status, key, event, broker_status)
+            record_entry(entry_status, key, event, broker_status, broker_state)
             if audit is not None:
                 audit.write(entry_status, key, message)
                 audit.write('DELIVERY_UNKNOWN', key)
@@ -434,7 +474,7 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
         else:
             ledger.finish(key, 'sent')
             entry_status = 'ENTRY_BLOCKED' if event['action'] == 'ENTRY_BLOCKED' else 'SIGNAL_DETECTED'
-            record_entry(entry_status, key, event, broker_status)
+            record_entry(entry_status, key, event, broker_status, broker_state)
             if audit is not None:
                 audit.write(entry_status, key, message)
                 audit.write('TELEGRAM_SENT', key)
@@ -487,8 +527,9 @@ def main():
     p.add_argument('--mode', choices=['paper','live'], default='paper')
     p.add_argument('--scrip-master', type=Path, default=ROOT/'live/broker_data/nifty_options.csv')
     p.add_argument('--broker-state', type=Path, default=ROOT/'live/state/broker_order.json')
-    p.add_argument('--poll', type=float, default=2.)
-    p.add_argument('--fetch-second', type=int, default=5, help='Wait until this second before inspecting a new minute')
+    p.add_argument('--poll', type=float, default=1.)
+    p.add_argument('--fetch-second', type=int, default=0,
+                   help='Earliest second to inspect a new minute; retries until its candle is available')
     p.add_argument('--dry-run', action='store_true', help='Log signals; do not contact Telegram or claim alert IDs')
     p.set_defaults(include_exits=True)
     p.add_argument('--include-exits', action='store_true', help='Send entry and exit notifications (default)')
@@ -620,6 +661,14 @@ def main():
                         position_row = result['position'].get('row') or {}
                         position_identity = '|'.join(str(position_row.get(k, ''))
                                                      for k in ('date', 'entry_time', 'side', 'setup'))
+                        matching_entry = any(event.get('action') == 'BUY_OPTION' and
+                            '|'.join(str(event.get(k, '')) for k in ('date', 'entry_time', 'side', 'setup')) == position_identity
+                            for event in result.get('actions', []))
+                        if a.mode == 'live' and broker is not None and not matching_entry:
+                            try:
+                                broker.refresh_order_details()
+                            except Exception as exc:
+                                logger.warning('BROKER_ORDER_REFRESH_UNAVAILABLE reason=%s', type(exc).__name__)
                         if a.mode == 'paper' and not paper_entry_confirmed(result, ledger):
                             if position_identity != last_mark_suppressed:
                                 logger.warning('PAPER_MARK_SUPPRESSED entry alert not confirmed signal=%s entry=%s side=%s setup=%s',
@@ -637,8 +686,9 @@ def main():
                                     seen = datetime.fromisoformat(mark['seen_at'])
                                     if not a.dry_run and (last_mark_sent is None or
                                             last_mark_sent[0] != mark['identity'] or
+                                            last_mark_sent[2] != mark.get('broker_status') or
                                             (seen-last_mark_sent[1]).total_seconds() >= 300):
-                                        last_mark_sent = (mark['identity'], seen)
+                                        last_mark_sent = (mark['identity'], seen, mark.get('broker_status'))
                                         try:
                                             adapter.telegram(('\U0001f7e2 ' if mark['positive'] else '\U0001f534 ') + mark['text'])
                                         except Exception:

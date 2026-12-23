@@ -14,6 +14,14 @@ IST = ZoneInfo('Asia/Kolkata')
 QUOTE_URL = 'https://api.dhan.co/v2/marketfeed/quote'
 
 
+def format_ist(value):
+    if not value:
+        return 'not available'
+    stamp = datetime.fromisoformat(str(value))
+    stamp = stamp.replace(tzinfo=IST) if stamp.tzinfo is None else stamp.astimezone(IST)
+    return stamp.strftime('%Y-%m-%d %H:%M:%S IST')
+
+
 def option_quote(security_id, client_id, token, session=None):
     client = session or requests.Session()
     response = client.post(QUOTE_URL, json={'NSE_FNO': [int(security_id)]},
@@ -55,6 +63,7 @@ class PaperMarker:
         if not self.client_id or not self.token:
             raise ValueError('option mark needs Dhan data credentials')
         contract = None
+        broker = {}
         if mode == 'live':
             broker = json.loads(self.broker_state.read_text(encoding='utf-8')) if self.broker_state and self.broker_state.is_file() else {}
             if broker.get('identity') != identity or broker.get('status') not in ('OPEN', 'OPEN_UNVERIFIED'):
@@ -66,7 +75,12 @@ class PaperMarker:
         if state.get('identity') != identity:
             state = {'identity': identity,
                      'contract': contract or resolve_atm(self.master, float(row['entry']), row['side'], row['date']),
-                     'first_ask': None}
+                     'first_ask': None,
+                     'entry_timing': {
+                         'nifty_file_updated_at': result.get('source_updated_at'),
+                         'nifty_data_read_at': result.get('source_read_at'),
+                         'entry_finalized_at': result.get('signal_detected_at') or result.get('confirmed_at')}}
+            atomic_json(self.path, state)
         quote = option_quote(state['contract']['security_id'], self.client_id, self.token, self.session)
         if state['first_ask'] is None and quote['ask'] is not None:
             state['first_ask'] = quote['ask']
@@ -80,6 +94,9 @@ class PaperMarker:
         lines = [f'{mode.upper()} MARK | NIFTY Pullback',
                  f'{"BUY" if direction == 1 else "SELL"} · {row["setup"]}',
                  f'Entry candle · {row.get("date", "unknown")} {row.get("entry_time", "unknown")} IST',
+                 f'NIFTY file updated · {format_ist(state.get("entry_timing", {}).get("nifty_file_updated_at"))} (local save)',
+                 f'NIFTY data read · {format_ist(state.get("entry_timing", {}).get("nifty_data_read_at"))}',
+                 f'Entry finalized · {format_ist(state.get("entry_timing", {}).get("entry_finalized_at"))}',
                  f'NIFTY last close · {spot:.2f} | Entry {float(row["entry"]):.2f} | SL {float(position["stop"]):.2f}',
                  f'Move · {move:+.2f} pts | Best {best:+.2f} pts',
                  f'Option · {state["contract"]["symbol"]} | Qty {state["contract"]["quantity"]}']
@@ -92,6 +109,26 @@ class PaperMarker:
             lines.append('Premium · bid/ask unavailable; option P/L unavailable')
         lines += [f'Quote seen · {datetime.fromisoformat(quote["seen_at"]):%H:%M:%S} IST',
                   'Quote time is response receipt; provider timestamp unavailable.']
+        if mode == 'live':
+            lines += [f'Broker request started · {format_ist(broker.get("order_request_started_at"))}',
+                      f'Broker response received · {format_ist(broker.get("order_response_received_at"))}',
+                      f'Dhan order · {broker.get("dhan_order_status") or "status unavailable"}' +
+                      (f' | ID {broker["dhan_order_id"]}' if broker.get('dhan_order_id') else '')]
+            if broker.get('dhan_order_created_at'):
+                lines.append(f'Dhan order created · {format_ist(broker["dhan_order_created_at"])}')
+            if broker.get('dhan_order_exchange_at'):
+                lines.append(f'Dhan reached exchange · {format_ist(broker["dhan_order_exchange_at"])}')
+            fill = broker.get('dhan_fill')
+            if str(broker.get('dhan_order_status') or '').upper() == 'TRADED':
+                if fill:
+                    lines.append(f'Dhan fill confirmed · Dhan trade update {format_ist(fill.get("last_trade_update_at"))}' +
+                                 (f' | Qty {int(fill["quantity"])}' if fill.get('quantity') is not None else '') +
+                                 (f' | Avg {float(fill["average_price"]):.2f}' if fill.get('average_price') is not None else ''))
+                else:
+                    lines.append('Dhan fill confirmed · trade timestamp unavailable')
+            else:
+                lines.append('Dhan fill · not confirmed at alert time')
         return {'text': '\n'.join(lines),
                 'positive': bid >= entry_ask if entry_ask is not None and bid is not None else move >= 0,
-                'seen_at': quote['seen_at'], 'identity': identity}
+                'seen_at': quote['seen_at'], 'identity': identity,
+                'broker_status': broker.get('dhan_order_status') if mode == 'live' else None}
