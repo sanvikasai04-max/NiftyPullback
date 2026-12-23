@@ -96,8 +96,56 @@ class SharedFeed:
         self.sheet, self.signature, self.cached = sheet, None, None
         self.read_at, self.updated_at = None, None
 
-    def read(self, paths):
+    def read(self, paths, latest_payload=None):
         signature = tuple((str(p.resolve()), p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
+        if self.cached is not None and latest_payload and latest_payload.get('candles'):
+            try:
+                recent = pd.DataFrame(latest_payload['candles'])[['datetime', *OHLC]].copy()
+                recent['datetime'] = parse_times(recent.datetime)
+                for column in OHLC:
+                    recent[column] = pd.to_numeric(recent[column], errors='raise').astype(float)
+                if (recent.datetime.isna().any() or
+                        not recent.datetime.eq(recent.datetime.dt.floor('min')).all() or
+                        recent.datetime.duplicated().any()):
+                    raise FeedError('Fast candle handoff has invalid timestamps')
+                if (not np.isfinite(recent[OHLC].to_numpy(float)).all() or
+                        (recent[OHLC] <= 0).any().any() or
+                        (recent.high < recent[['open','low','close']].max(axis=1)).any() or
+                        (recent.low > recent[['open','high','close']].min(axis=1)).any()):
+                    raise FeedError('Fast candle handoff has invalid OHLC values')
+                existing = self.cached.set_index('datetime')
+                overlap = recent[recent.datetime.isin(existing.index)]
+                for row in overlap.itertuples(index=False):
+                    old = existing.loc[row.datetime, OHLC].to_numpy(float)
+                    new = np.asarray([getattr(row, column) for column in OHLC], dtype=float)
+                    if not np.allclose(old, new, rtol=0, atol=1e-9):
+                        raise FeedError('Fast candle handoff disagrees with cached history')
+                additions = recent[~recent.datetime.isin(existing.index)]
+                merged = self.cached
+                if not additions.empty:
+                    merged = (pd.concat([self.cached, additions], ignore_index=True)
+                              .sort_values('datetime').reset_index(drop=True))
+                latest_day = recent.datetime.dt.date.max()
+                day_rows = merged[merged.datetime.dt.date == latest_day]
+                latest_stamp = recent.datetime.max()
+                complete_day = True
+                if latest_stamp.strftime('%H:%M') >= '09:15' and latest_stamp.strftime('%H:%M') <= '15:29':
+                    required = pd.date_range(latest_stamp.normalize()+pd.Timedelta(hours=9, minutes=15),
+                                             latest_stamp, freq='min')
+                    if day_rows.datetime.tolist() != required.tolist():
+                        # The handoff may have skipped a backfilled candle; reload
+                        # the workbook so the strategy still sees continuous history.
+                        complete_day = False
+                if complete_day:
+                    self.cached = merged
+                    self.signature = signature
+                    self.read_at = datetime.now(IST).isoformat(timespec='seconds')
+                    self.updated_at = str(latest_payload['saved_at'])
+                    return self.cached
+            except (KeyError, TypeError, ValueError) as exc:
+                if isinstance(exc, FeedError):
+                    raise
+                raise FeedError('Fast candle handoff could not be loaded') from exc
         if signature == self.signature:
             return self.cached
         frames = []
@@ -716,8 +764,18 @@ def main():
             ledger.db.close()
         return
     history = None
+    history_loaded = False
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; entries use full completed-candle replay; active stops use fast fetched-candle checks',
                 a.profile, a.dry_run)
+    try:
+        history = load_previous(a.previous_file, now.date())
+        history_loaded = True
+        paths = select_files(a.data_dir, a.file, now.date())
+        warmed = feed.read(paths)
+        logger.info('FEED_CACHE_READY rows=%s latest=%s', len(warmed), warmed.datetime.iloc[-1])
+    except (FeedError, OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        logger.info('FEED_CACHE_WARMUP_DEFERRED reason=%s',
+                    str(exc) if isinstance(exc, (FeedError, ValueError)) else type(exc).__name__)
     active_position = None
     last_stamp, last_error, retry_at, missing_context_logged = None, None, None, None
     last_mark_sent, last_mark_error, last_mark_suppressed = None, None, None
@@ -751,9 +809,10 @@ def main():
                                                   fast_read_at)
                     else:
                         paths = select_files(a.data_dir, a.file, now.date())
-                        raw = feed.read(paths)
-                        if history is None:
+                        raw = feed.read(paths, fast_payload if fast_candle else None)
+                        if not history_loaded:
                             history = load_previous(a.previous_file, now.date())
+                            history_loaded = True
                         result = evaluate(raw, now, a.profile, history)
                         # Suppress a slow full replay that crossed the cutoff/minute.
                         finished = datetime.now(IST)

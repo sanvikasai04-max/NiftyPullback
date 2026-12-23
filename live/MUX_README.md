@@ -90,7 +90,10 @@ or replaying the strategy, then requests the live market exit or sends the
 paper exit alert. This fast path applies to exits only; entries keep the full
 strategy evaluation. Because the source is a completed one-minute candle, the
 exit can run immediately after that candle is fetched, but not at the exact
-intraminute crossing. These are local file and monitor
+intraminute crossing. The monitor also warms the workbook and prior-session
+history once at startup, then adds newly fetched candles from the handoff to
+its in-memory data so entry checks do not reopen the full workbook every
+minute. These are local file and monitor
 timestamps; the candle provider does not supply a fetch timestamp. Live alerts
 and marks also show the local broker request/response times, Dhan order ID and
 status, and Dhan order/exchange timestamps when returned. A fill-confirmed
