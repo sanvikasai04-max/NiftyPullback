@@ -398,14 +398,25 @@ class AlertLedger:
         row = self.db.execute('SELECT status FROM alerts WHERE id=?', (key,)).fetchone()
         return row[0] if row else None
 
+    def payload(self, key):
+        row = self.db.execute('SELECT payload FROM alerts WHERE id=?', (key,)).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row[0])
+        except (TypeError, ValueError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
 
 def paper_entry_confirmed(result, ledger):
-    """Only mark paper positions whose matching ENTRY alert was confirmed sent.
+    """Only mark paper positions whose PAPER ENTRY alert was confirmed sent.
 
     A complete-day replay can recover an old active position after the feed
     catches up, even though the entry minute was never evaluated live. The
     durable alert ledger distinguishes those recovered positions from entries
-    that this monitor actually delivered.
+    that this monitor actually delivered. A LIVE alert cannot authorize a
+    PAPER mark just because both modes share the alert database.
     """
     position = result.get('position')
     if not position or ledger is None:
@@ -414,7 +425,10 @@ def paper_entry_confirmed(result, ledger):
     if any(not row.get(key) for key in ('signal_time', 'side', 'setup')):
         return False
     event = {**row, 'action': 'BUY_OPTION'}
-    return ledger.status(event_key(result, event)) == 'sent'
+    key = event_key(result, event)
+    payload = ledger.payload(key)
+    return (ledger.status(key) == 'sent' and payload is not None and
+            payload.get('execution_mode') == 'paper')
 
 
 def format_ist(value):
@@ -596,7 +610,8 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
                 audit.write('DRY_RUN_NOT_SENT', key, message)
             logger.info('DRY_RUN signal=%s', json.dumps(event, default=adapter.encode))
             continue
-        if not ledger.claim(key, event):
+        payload = {'execution_mode': result.get('execution_mode', 'paper'), 'event': event}
+        if not ledger.claim(key, payload):
             if audit is not None:
                 audit.write('DUPLICATE_SUPPRESSED', key)
             logger.info('DUPLICATE_SUPPRESSED signal=%s %s', event['signal_time'], event['side'])

@@ -258,6 +258,8 @@ class Listener:
             return
         if mode == 'live' and not self.require_flat_broker('start live mode', chat_id):
             return
+        if mode == 'paper' and state == 'stopped' and not self.require_flat_broker('start paper mode', chat_id):
+            return
         if state == 'running' and current == 'live' and not self.require_flat_broker('switch from live mode', chat_id):
             return
         if state == 'running':
