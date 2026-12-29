@@ -3711,7 +3711,7 @@ def _core7_live_filter(d,base,audit,pos,previous,enabled):
 
 # ---- End CORE7 ----
 
-def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None,enable_v3=None):
+def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None,enable_v3=None,enable_p51=None):
     """Shared chronological prefix replay for SHADOW alerts. Last bar is observed open only.
     Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
     and one-position ICT scheduler without using the ICT trade's future outcome.
@@ -3727,10 +3727,12 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     if pqs_context is None:pqs_context=_pqs_live_context(day)
     core7_live=CORE7_LIVE_ENABLED if enable_core7 is None else bool(enable_core7)
     v3_live=V3_FIXED_LIVE_ENABLED if enable_v3 is None else bool(enable_v3)
+    p51_live=P51_ENABLED if enable_p51 is None else bool(enable_p51)
     if len(t)<32:
         actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
         actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
-        return _v3_live_filter(d,actual,audit,actual_pos,v3_live)
+        actual,audit,actual_pos=_v3_live_filter(d,actual,audit,actual_pos,v3_live)
+        return _p51_live_filter(d,actual,audit,actual_pos,previous,p51_live)
     if bundle is None:bundle=_load_live_quality_model()
     model,lim,n=bundle
     import contextlib,io,datetime
@@ -3762,6 +3764,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
     actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
     actual,audit,actual_pos=_v3_live_filter(d,actual,audit,actual_pos,v3_live)
+    actual,audit,actual_pos=_p51_live_filter(d,actual,audit,actual_pos,previous,p51_live)
     return sorted(actual+details,key=lambda r:(r['exit_time'],r['entry_time'])),audit+entries,actual_pos or (open_state[0] if open_state else None)
 
 def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
@@ -4197,6 +4200,131 @@ def _v3_live_filter(d,base,audit,pos,enabled):
 # ---- End causal live Selective V3 ----
 
 
+# ---- P51 | causal post-entry protection, fixed reservation schedule ----
+# Applied only to actual primary trades after PQS/CORE7/V3. ICT and retry
+# scheduling, entry identities, and shadow-booked outcomes remain untouched.
+P51_ENABLED = True
+
+def _p51_transform(d,row,previous=None,state=None):
+    """Return (closed row, active state); never read an incomplete candle's HLC."""
+    setup=str(row.get('continuation_type') or row['setup'])
+    if setup.startswith(('ICT','Re-entry')):
+        return (row if state is None else None),state
+    o,h,l,c,t,ix=d
+    k=ix[row['entry_time']]
+    end=ix[row['exit_time']] if state is None else len(t)-1
+    s=1 if row['side']=='CE' else -1
+    entry=round(float(row['entry']),2)
+    risk=round(float(row.get('risk',abs(row['entry']-row['sl']))),2)
+    if risk<=0 or end<k:return (row if state is None else None),state
+    O=s*(o-entry); C=s*(c-entry)
+    H=(h if s==1 else -l)-s*entry
+    L=(l if s==1 else -h)-s*entry
+    core=setup.startswith('CORE')
+    before=t[k]<'10:00'
+    level=None
+    if before and previous is not None:
+        level=s*(float(previous[0 if s==1 else 1])-entry)
+        if not 8<=level<=100:level=None
+    if not before and k>=5:
+        level=float(max(H[:5]))
+        if not 8<=level<=15:level=None
+    floor=None; label=None; peak=0.; prior_mae=0.; crossings=0
+    first=None; first_mae=0.; early_seen=False; recovery_seen=False; key_seen=False
+    def tighten(value,reason):
+        nonlocal floor,label
+        if floor is None or value>floor:
+            floor=float(value);label=reason
+    def closed(j,px):
+        mf=max(0.,float(max(H[k:j],default=0.)),px)
+        ma=max(0.,float(-min(L[k:j],default=0.)),-px)
+        return dict(row,exit_time=t[j],exit_price=round(s*(s*entry+px),2),
+                    net=round(px-2,2),reason=label,mfe=round(mf,2),
+                    mae=round(ma,2),mfe_before_original_sl=round(mf,2))
+    for j in range(k,end+1):
+        if floor is not None:
+            # Completed baseline stop exit: use the new floor only when it
+            # precedes the baseline stop level. Other baseline exits take precedence.
+            eligible=(state is not None or j<end or
+                      (row['reason'] in ('SL','TRAIL','TRAIL_GAP','V3_PROFIT_LOCK')
+                       and floor>s*(float(row['exit_price'])-entry)))
+            adverse=O[j] if state is not None and j==end else L[j]
+            if eligible and adverse<=floor:
+                return closed(j,float(min(O[j],floor))),None
+        if j==end:break
+        peak=max(peak,float(H[j]))
+        if j>k and ((C[j]>0 and C[j-1]<0) or (C[j]<0 and C[j-1]>0)):
+            crossings+=1
+        if first is None and C[j]>=8:
+            first=j-k;first_mae=prior_mae
+        if core and not early_seen and 3<=j-k+1<=5:
+            atr=max(.01,float(np.mean((H-L)[max(0,j-10):j])))
+            body=O[j]-C[j]
+            if C[j]<=-.25*risk and peak<.75*risk and body>=.75*max(H[j]-L[j],.01) and body>=atr:
+                early_seen=True
+                candidate=float(L[j]-.1*atr)
+                if candidate>-risk+.05:tighten(candidate,'P51_CORE_FAILURE')
+        if (not core and not recovery_seen and first is not None and first>=10
+            and first_mae>=.35*risk and crossings>=2 and peak-C[j]>=.25*peak and C[j]>=5.05):
+            recovery_seen=True;tighten(5.,'P51_RECOVERY_LOCK')
+        if not key_seen and level is not None and C[j]<=level-.05:
+            if before and H[j]>=level and C[j]>=15.05:
+                key_seen=True;tighten(15.,'P51_PRIOR_DAY_LOCK')
+            elif not before and H[j]>=level+2 and C[j]>=10.05:
+                key_seen=True;tighten(10.,'P51_OPENING5_LOCK')
+        prior_mae=max(prior_mae,float(-L[j]))
+    if state is None:return row,None
+    if floor is None:return None,state
+    absolute=entry+s*floor
+    if s*absolute>s*float(state['stop']):
+        return None,dict(state,stop=float(absolute),stop_reason=label)
+    return None,state
+
+
+def _p51_live_filter(d,base,audit,pos,previous,enabled=True):
+    if not enabled:return base,audit,pos
+    output=[_p51_transform(d,row,previous)[0] for row in base]
+    if pos:
+        tr,pos=_p51_transform(d,pos['row'],previous,pos)
+        if tr is not None:output.append(tr)
+    return output,audit,pos
+
+
+def _p51_report_filter(actual,details,data_map,previous_map,days):
+    kept=[];changed={};stats=[0,0,0,0,0.]
+    for row in details:
+        day=row['date']
+        new=_p51_transform(data_map[day],row,previous_map.get(day))[0] if day in days else row
+        kept.append(new)
+        if new is row:continue
+        key=(day,*_pqs_key(row))
+        if key in changed:raise RuntimeError('Duplicate P51 trade key: '+str(key))
+        changed[key]=new
+        old=float(row['net']);pnl=float(new['net'])
+        stats[0]+=int(old<0 and pnl>old+.005)
+        stats[1]+=int(old<0 and pnl>0)
+        stats[2]+=int(old>0 and pnl<=0)
+        stats[3]+=int(old>0 and pnl<old-.005)
+        stats[4]+=pnl-old
+    matched=set();output={}
+    for day,rows in actual.items():
+        output[day]=[]
+        for r in rows:
+            key=(day,*r[:3]);new=changed.get(key)
+            if new is None:output[day].append(r);continue
+            if key in matched:raise RuntimeError('Duplicate P51 summary key: '+str(key))
+            matched.add(key)
+            output[day].append((r[0],r[1],r[2],float(new['net']),float(new['mfe']),
+                                new['exit_time'],float(new['mfe_before_original_sl'])))
+    if matched!=set(changed):raise RuntimeError('P51 summary/detail mismatch')
+    print('P51 | ON | fixed original reservations | losses improved:',stats[0],
+          'L to W:',stats[1],'W to L:',stats[2],'W reduced:',stats[3],
+          'PnL delta:',round(stats[4],2),flush=True)
+    return output,kept
+
+# ---- End P51 ----
+
+
 def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
@@ -4210,6 +4338,7 @@ def combined_main():
     parser.add_argument('--train-model',action='store_true',help='Fit 2023–2025 model and save it; no report')
     parser.add_argument('--retrain',action='store_true',help='Ignore cached model and retrain')
     parser.add_argument('--disable-core7',action='store_true',help='Compare original PQS V3 baseline (CORE7 OFF)')
+    parser.add_argument('--disable-p51',action='store_true',help='Compare without P51 post-entry protections')
     parser.add_argument('--disable-v3-fixed',action='store_true',help='Compare original CORE7/PQS V3 baseline without Selective V3')
     a=parser.parse_args()
     if a.workers<1:parser.error('--workers must be positive')
@@ -4276,8 +4405,14 @@ def combined_main():
                 # CORE7 changes only post-PQS reporting. Migrate from the exact supplied source backup
                 # only when its full source SHA256 and original model fingerprint both match.
                 import hashlib
+                p51_backup=Path(__file__).parent/'backtest_before_p51.py'
+                if (p51_backup.is_file() and hashlib.sha256(p51_backup.read_bytes()).hexdigest()=='009db497e755a0e0b2f1ddf158d5c9715b0a4ddfc9cc219275466225a2ebebe0'
+                        and payload.get('fingerprint')==_model_fingerprint(paths,p51_backup)):
+                    bundle=payload['bundle']
+                    joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
+                    print('Migrated exact pre-P51 ICT model; no retraining.',flush=True)
                 v3_backup=Path(__file__).parent/'backtest_before_selective_v3.py'
-                if (v3_backup.is_file() and hashlib.sha256(v3_backup.read_bytes()).hexdigest()=='789ec561b523d04dd607d125fa5e35dd33c181a3d437a280d500b4e7960ba19f'
+                if (bundle is None and v3_backup.is_file() and hashlib.sha256(v3_backup.read_bytes()).hexdigest()=='789ec561b523d04dd607d125fa5e35dd33c181a3d437a280d500b4e7960ba19f'
                         and payload.get('fingerprint')==_model_fingerprint(paths,v3_backup)):
                     bundle=payload['bundle']
                     joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
@@ -4335,6 +4470,9 @@ def combined_main():
         actual,actual_details=_v3_fixed_report_filter(actual,actual_details,data_map,days)
     else:
         print('SELECTIVE V3 | OFF',flush=True)
+    if P51_ENABLED and not a.disable_p51:
+        actual,actual_details=_p51_report_filter(actual,actual_details,data_map,previous_map,days)
+    else:print('P51 | OFF',flush=True)
     _old_style_combined(actual,extra,actual_details+ict_details,days,a.print_trades)
 
 if __name__=='__main__':
