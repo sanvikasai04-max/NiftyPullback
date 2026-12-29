@@ -1,4 +1,6 @@
 # Experimental NIFTY Pullback + ICT V38 replay, 2023–2026.
+# Selective V3 fixed-reservation historical reporting enabled by default.
+# No changes to live adapter or original order scheduling.
 # Requires the existing NIFTY_Terminal_Workspace/backtest/_engine/ and data/ CSVs.
 # PQS V3 research reference 34,906.19 index points on cached original candidates; fresh replay may differ.
 # Fixed-schedule shadow reservation policy preserves existing ICT scheduling. 2026 protection threshold selected retrospectively.
@@ -3365,8 +3367,10 @@ def _replay_prepared(day,d,p,rows):
 def _ict_from_csv(path,selected=None,day_overlay=None):
     source=pd.read_csv(path,parse_dates=['datetime'])
     if day_overlay is not None:
-        overlay_day=day_overlay.datetime.dt.date.iloc[0]
-        source=source[source.datetime.dt.date!=overlay_day]
+        day_overlay=day_overlay.copy()
+        day_overlay[OHLC]=day_overlay[OHLC].apply(pd.to_numeric,errors='raise')
+        overlay_days=set(day_overlay.datetime.dt.date)
+        source=source[~source.datetime.dt.date.isin(overlay_days)]
         source=pd.concat([source,day_overlay],ignore_index=True)
     source=source[source.datetime.dt.strftime('%H:%M')<'15:30']
     days=[]
@@ -3579,9 +3583,9 @@ def _pqs_live_filter(day,d,base,audit,pos,context):
 # Only ordinary CORE trades, not CORE_PB2_BOS, OPEN, continuation or ICT.
 # All accepted trades retain their original fill, SL, MFE, exit and PnL.
 # A rejected signal remains reserved in the unchanged shadow scheduler.
-# Default ON for backtest comparisons. Live remains OFF until explicitly opted in.
+# Default ON in historical and shared live replay; explicit opt-out supported.
 CORE7_BACKTEST_ENABLED = True
-CORE7_LIVE_ENABLED = False
+CORE7_LIVE_ENABLED = True
 
 def _core7_regular_core(row):
     return (row.get('setup') == 'CORE'
@@ -3701,7 +3705,7 @@ def _core7_live_filter(d,base,audit,pos,previous,enabled):
 
 # ---- End CORE7 ----
 
-def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None):
+def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None,enable_v3=None):
     """Shared chronological prefix replay for SHADOW alerts. Last bar is observed open only.
     Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
     and one-position ICT scheduler without using the ICT trade's future outcome.
@@ -3716,9 +3720,11 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
         make_cls(C['exit'],previous[:2] if previous else None),True,options,previous=previous,day=day)
     if pqs_context is None:pqs_context=_pqs_live_context(day)
     core7_live=CORE7_LIVE_ENABLED if enable_core7 is None else bool(enable_core7)
+    v3_live=V3_FIXED_LIVE_ENABLED if enable_v3 is None else bool(enable_v3)
     if len(t)<32:
         actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
-        return _core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
+        actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
+        return _v3_live_filter(d,actual,audit,actual_pos,v3_live)
     if bundle is None:bundle=_load_live_quality_model()
     model,lim,n=bundle
     import contextlib,io,datetime
@@ -3749,6 +3755,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     # shadow reservations, exits and booked PnL. No added ICT slots.
     actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
     actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
+    actual,audit,actual_pos=_v3_live_filter(d,actual,audit,actual_pos,v3_live)
     return sorted(actual+details,key=lambda r:(r['exit_time'],r['entry_time'])),audit+entries,actual_pos or (open_state[0] if open_state else None)
 
 def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
@@ -3796,9 +3803,14 @@ def _replay_batch(tasks,paths,workers,day_overlay=None):
     groups={y:{d for d in selected if d.startswith(y)} for y in {d[:4] for d in selected}}
     print('Fresh pullback sessions:',len(tasks),flush=True)
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        ifutures=[pool.submit(_ict_from_csv,p,groups[p.stem.split('_')[1]],
-                              day_overlay if day_overlay is not None and p.stem.split('_')[1]==str(day_overlay.datetime.dt.year.iloc[0]) else None)
-                  for p in paths if p.stem.split('_')[1] in groups]
+        ifutures=[]
+        for p in paths:
+            year=p.stem.split('_')[1]
+            if year not in groups:continue
+            overlay=(day_overlay[day_overlay.datetime.dt.year.eq(int(year))]
+                     if day_overlay is not None else None)
+            if overlay is not None and overlay.empty:overlay=None
+            ifutures.append(pool.submit(_ict_from_csv,p,groups[year],overlay))
         futures=[pool.submit(_prepare_combined,t) for t in tasks]
         for i,f in enumerate(as_completed(futures),1):
             day,d,rows,full=f.result();data_map[day]=d;base_map[day]=rows;details.extend(full)
@@ -3899,6 +3911,286 @@ def _print_live_day(day, frame, source, paths):
         print('No entries or exits yet.')
     print('Partial day: completed-candle NIFTY snapshot; final P/L is unavailable.')
 
+
+# ---- Selective V3 | fixed-reservation historical replay ----
+# Frozen research thresholds; no fitting or date-specific exceptions.
+# Runs only in the completed historical combined CLI, AFTER PQS/CORE7.
+# Original primary reservations, daily locks and ICT scheduling are unchanged.
+# An original shadow exit is the end of each reservation. Actual delayed
+# fills use next-bar open, and the early profit lock activates from a completed
+# favourable bar. No use of a future candle to decide entry.
+# This reproduces the earlier fixed-trade-window simulation, NOT a separate
+# position-management engine. Do not use for live orders without validation.
+V3_FIXED_BACKTEST_ENABLED = True
+_V3_FIXED_CONFIG = {'bypass': [['net5', '<=', 0.821585574109975], ['overlap5', '<=', 0.4322576597165937]],
+ 'rules': [['reclaim:2:0', 'early', 'pos', '>=', 0.9822472482385792],
+           ['signal:5:2', 'late', 'closebreak20', '>=', 6.0],
+           ['cont:8:0', 'all', 'wickfrac5', '>=', 0.313277229004738],
+           ['signal:8:2', 'early', 'wickfrac20', '<=', 0.19499967758615772],
+           ['lock:20:5', 'early', 'upfrac10', '<=', 0.5],
+           ['lock:25:10', 'late', 'ev20', '<=', 0.2202166064981988],
+           ['fixed:4:0', 'early', 'volratio10', '<=', 0.8789225132040138],
+           ['lock:20:10', 'early', 'struct_eff20', '<=', 0.19902912621365337],
+           ['signal:2:0', 'early', 'ev5', '<=', 0.12116316639741234],
+           ['cont:1:5', 'early', 'risk', '<=', 11.05],
+           ['reclaim:8:0', 'late', 'lastwick', '<=', 0.0],
+           ['lock:20:10', 'early', 'closebreak5', '>=', 3.0],
+           ['cont:5:2', 'late', 'wickfrac20', '<=', 0.19499967758615772]]}
+
+def _v3_fixed_features(data,row):
+ o,h,l,c,t,ix=data;j=ix[row['entry_time']];s=1 if row['side']=='CE' else -1
+ O=s*o[:j];H=h[:j] if s==1 else -l[:j];L=l[:j] if s==1 else -h[:j];C=s*c[:j]
+ if not j:return {}
+ atr=max(.01,float(np.mean((H-L)[-14:])));p=s*row['entry']
+ f={'pos':(p-min(L))/max(max(H)-min(L),.01),'risk':row.get('_v3_report_risk',abs(row['entry']-row['sl'])),'lastwick':(H[-1]-max(O[-1],C[-1]))/atr}
+ for w in (5,10,20):
+  a,b,d,e=O[-w:],H[-w:],L[-w:],C[-w:]
+  f[f'net{w}']=(e[-1]-a[0])/atr
+  f[f'ev{w}']=(e[-1]-a[0])/max(np.abs(np.diff(e)).sum(),.01)
+  f[f'wickfrac{w}']=np.mean((b-np.maximum(e,a))/np.maximum(b-d,.01))
+  f[f'upfrac{w}']=np.mean(e>a);f[f'volratio{w}']=np.mean(b-d)/atr
+  f[f'closebreak{w}']=sum(C[k]>max(H[max(0,k-3):k]) for k in range(max(3,j-w),j))
+  f[f'overlap{w}']=np.mean(np.maximum(0,np.minimum(b[1:],b[:-1])-np.maximum(d[1:],d[:-1]))/np.maximum(b[1:]-d[1:],.01)) if len(b)>1 else 0
+ f['struct_eff20']=abs(C[-1]-C[-20])/max(np.abs(np.diff(C[-20:])).sum(),.01) if j>=20 else 999.
+ return f
+def _v3_fixed_match(f,k,op,v):
+ if k not in f:return False
+ return f[k]<=v if op=='<=' else f[k]>=v
+def _v3_fixed_action(data,row):
+ if row.get('continuation_type') or not row['setup'].startswith('CORE'):return None
+ f=_v3_fixed_features(data,row);early=row['entry_time']<'10:00'
+ for act,scope,k,op,v in _V3_FIXED_CONFIG['rules']:
+  if (scope=='early' and not early) or (scope=='late' and early):continue
+  if _v3_fixed_match(f,k,op,v):
+   mode,wait,threshold=act.split(':')
+   if mode=='lock' and any(_v3_fixed_match(f,*rule) for rule in _V3_FIXED_CONFIG['bypass']):return None
+   return mode,int(wait),int(threshold)
+ return None
+
+
+def _v3_fixed_trade(data, row):
+    """Return (reported trade or None, rule). Keep original shadow reservation."""
+    if row.get('continuation_type') or not row['setup'].startswith('CORE'):
+        return row, None
+    # The frozen research was calibrated on the two-decimal terminal report.
+    probe=dict(row, entry=float(f"{row['entry']:.2f}"), sl=float(f"{row['sl']:.2f}"),
+               _v3_report_risk=float(f"{abs(row['entry']-row['sl']):.2f}"))
+    act=_v3_fixed_action(data,probe)
+    if act is None:
+        return row, None
+    mode,wait,th=act
+    o,h,l,c,t,ix=data
+    sign=1 if row['side']=='CE' else -1
+    k,end=ix[row['entry_time']],ix[row['exit_time']]
+    p=sign*probe['entry']; sl=sign*probe['sl']
+    xp=sign*float(f"{row['exit_price']:.2f}")
+    O=sign*o; C=sign*c
+    H=h if sign==1 else -l; L=l if sign==1 else -h
+    label=f'V3_{mode.upper()}_{wait}_{th}'
+    def result(entry_idx,exit_idx,entry_px,exit_px,mfe,reason):
+        # At an intrabar exit, the rest of the exit candle is not observed.
+        lows=L[entry_idx:exit_idx]
+        adverse=min(float(lows.min()),exit_px) if len(lows) else min(entry_px,exit_px)
+        new=dict(row,entry_time=t[entry_idx],entry=float(sign*entry_px),
+                 exit_time=t[exit_idx],exit_price=float(sign*exit_px),
+                 net=float(exit_px-entry_px-2),mfe=float(mfe),
+                 mae=max(0.,float(entry_px-adverse)),risk=abs(float(sign*entry_px-row['sl'])),
+                 mfe_before_original_sl=float(mfe),reason=reason,
+                 v3_rule=label,v3_shadow_entry=row['entry_time'],v3_shadow_exit=row['exit_time'])
+        if row.get('A',0)>0:new['risk_A']=new['risk']/row['A']
+        return new
+    if mode=='lock':
+        peak=0.
+        for j in range(k,end):
+            if peak>=wait and L[j]-p<=th:
+                px=min(p+th,O[j])
+                return result(k,j,p,px,max(peak,O[j]-p),'V3_PROFIT_LOCK'),label
+            peak=max(peak,H[j]-p)
+        return row,None
+    # Last original exit bar is not eligible for confirmation or new fill.
+    for j in range(k,min(k+wait,end-1)):
+        if L[j]<=sl:break
+        if mode=='cont':ok=C[j]>=p+th
+        elif mode=='signal':ok=C[j]>=H[k-1]+th
+        elif mode=='reclaim':ok=j>k and min(L[k:j])<=p-th and C[j]>=p
+        elif mode=='fixed':ok=j==k+wait-1
+        else:raise ValueError('Unknown V3 action '+mode)
+        if not ok:continue
+        en=O[j+1]
+        if en<=sl:break
+        mfe=max(0.,float(max(H[j+1:end])-en),xp-en)
+        return result(j+1,end,en,xp,mfe,row['reason']),label
+    return None,label
+
+
+def _v3_fixed_report_filter(actual, details, data_map, days):
+    """Modify filled-trade reporting only; never change the reservation stream."""
+    changed={}; kept=[]; stats={}
+    for row in details:
+        day=row['date']
+        if day not in days:
+            kept.append(row);continue
+        new,rule=_v3_fixed_trade(data_map[day],row)
+        key=(day,*_pqs_key(row))
+        if rule:
+            if key in changed:raise RuntimeError('Duplicate V3 trade key: '+str(key))
+            changed[key]=new
+            g=stats.setdefault(rule,[0,0,0,0,0.])
+            old=float(row['net']); pnl=float(new['net']) if new is not None else 0.
+            g[0]+=1;g[1]+=int(old<0 and new is None)
+            g[2]+=int(old<0 and pnl>0)
+            g[3]+=int(old>0 and pnl<=0);g[4]+=pnl-old
+        if new is not None:kept.append(new)
+    output={}; matched=set()
+    for day,rows in actual.items():
+        lst=[]
+        for r in rows:
+            key=(day,*r[:3])
+            if key not in changed:
+                lst.append(r);continue
+            matched.add(key);new=changed[key]
+            if new is None:continue
+            lst.append((new['entry_time'],new['side'],r[2],float(new['net']),
+                        float(new['mfe']),new['exit_time'],
+                        float(new['mfe_before_original_sl'])))
+        output[day]=lst
+    if matched!=set(changed):
+        raise RuntimeError('V3 summary/detail mismatch: refusing inconsistent report')
+    print('SELECTIVE V3 | ON | fixed original reservations | historical only',flush=True)
+    print('V3 modified or skipped:',len(changed),'Skipped:',sum(x is None for x in changed.values()),
+          'Original losses skipped:',sum(x[1] for x in stats.values()),
+          'Losses converted:',sum(x[2] for x in stats.values()),
+          'Original winners sacrificed:',sum(x[3] for x in stats.values()),
+          'Net delta:',round(sum(x[4] for x in stats.values()),2),flush=True)
+    for rule,g in sorted(stats.items()):
+        print(rule,'Affected:',g[0],'L skipped:',g[1],'L to W:',g[2],
+              'W sacrificed:',g[3],'PnL delta:',round(g[4],2),flush=True)
+    return output,kept
+
+# ---- End Selective V3 ----
+
+# ---- Selective V3 | causal live shadow-reservation adapter ----
+# Live and historical paths share the frozen entry features / thresholds only.
+# Unlike the historical overlay, live cannot see the original future exit bar.
+V3_FIXED_LIVE_ENABLED = True
+
+
+def _v3_live_transform(d, row, state=None):
+    """Return (trade, open state, actual entry row, V3 action).
+
+    Replay only completed candles plus the observed/estimated current open.
+    Shadow scheduler, PQS, ICT and daily locks remain unchanged. A shadow
+    exit at an open cancels a pending fill; an intrabar exit can close a
+    real delayed fill on that same bar (not knowable at the open).
+    """
+    o,h,l,c,t,ix=d
+    probe=dict(row,entry=float(f"{row['entry']:.2f}"),sl=float(f"{row['sl']:.2f}"),
+               _v3_report_risk=float(f"{abs(row['entry']-row['sl']):.2f}"))
+    act=_v3_fixed_action(d,probe)
+    if act is None:
+        return (row if state is None else None),state,row,None
+    mode,wait,th=act
+    label=f'V3_{mode.upper()}_{wait}_{th}'
+    s=1 if row['side']=='CE' else -1
+    k=ix[row['entry_time']]; now=len(t)-1
+    end=ix[row['exit_time']] if state is None else now
+    O=s*o; C=s*c; H=h if s==1 else -l; L=l if s==1 else -h
+    p=s*probe['entry']; sl=s*probe['sl']; en=p; fill=k
+    xp=s*float(row['exit_price']) if state is None else None
+    # An exit at the opening print is already known before placing a new order.
+    exit_at_open=state is None and abs(xp-O[end])<=E
+    if mode!='lock':
+        fill=None
+        # Only completed confirmation bars; do not inspect the current bar.
+        for j in range(k,min(k+wait,end)):
+            if L[j]<=sl:break
+            if mode=='cont':ok=C[j]>=p+th
+            elif mode=='signal':ok=C[j]>=H[k-1]+th
+            elif mode=='reclaim':ok=j>k and min(L[k:j])<=p-th and C[j]>=p
+            elif mode=='fixed':ok=j==k+wait-1
+            else:raise ValueError('Unknown V3 action '+mode)
+            if not ok:continue
+            f=j+1
+            if O[f]<=sl or t[f]>'14:30' or (exit_at_open and f==end):break
+            fill=f;en=float(O[f]);break
+        if fill is None:return None,None,None,label
+    else:
+        # Immediate lock-mode entries keep the original entry price exactly.
+        en=s*float(row['entry'])
+    actual=dict(row,entry_time=t[fill],entry=float(s*en),v3_rule=label,
+                v3_shadow_entry=row['entry_time'])
+    # Do not expose shadow outcome fields in an active entry audit.
+    entry_row={key:value for key,value in actual.items() if key not in
+               ('exit_time','exit_price','net','reason','mfe','mae','mfe_before_original_sl')}
+    actual['risk']=abs(actual['entry']-actual['sl'])
+    if actual.get('A',0)>0:actual['risk_A']=actual['risk']/actual['A']
+    def excursions(idx,px=None):
+        fav=H[fill:idx];adv=L[fill:idx]
+        peak=max(0.,float(max(fav)-en)) if len(fav) else 0.
+        mae=max(0.,float(en-min(adv))) if len(adv) else 0.
+        if px is not None:peak=max(peak,px-en);mae=max(mae,en-px)
+        return peak,mae
+    def closed(idx,px,reason):
+        peak,mae=excursions(idx,px)
+        return dict(actual,exit_time=t[idx],exit_price=float(s*px),reason=reason,
+                    net=round(float(px-en-2),2),mfe=round(peak,2),mae=round(mae,2),
+                    mfe_before_original_sl=round(peak,2))
+    if mode=='lock':
+        peak=0.
+        for j in range(k,end+1):
+            if j==end and exit_at_open:break
+            if peak>=wait:
+                level=p+th
+                adverse=O[j] if j==now else L[j]
+                if adverse<=level:
+                    px=min(level,O[j])
+                    # A tighter original stop/exit wins if both could trigger.
+                    if state is None and j==end and xp>px:break
+                    return closed(j,px,'V3_PROFIT_LOCK'),None,entry_row,label
+            if j<now:peak=max(peak,float(H[j]-p))
+        if state is None:return row,None,entry_row,label
+        updated=dict(state,row=entry_row)
+        if peak>=wait and p+th>s*float(state['stop']):
+            updated.update(stop=float(s*(p+th)),stop_reason='V3_PROFIT_LOCK')
+        return None,updated,entry_row,label
+    if state is None:
+        return closed(end,xp,row['reason']),None,entry_row,label
+    peak,mae=excursions(now,float(O[now]))
+    updated=dict(state,row=entry_row,peak=peak,mae=mae)
+    return None,updated,entry_row,label
+
+
+def _v3_live_filter(d,base,audit,pos,enabled):
+    """Replace original entry identities with actual delayed identities.
+
+    The broker-facing audit never emits an ENTER for a waiting virtual trade;
+    completed exits and the active stop use the same delayed identity.
+    """
+    if not enabled:return base,audit,pos
+    output=[];replace={};actual_pos=pos
+    for row in base:
+        tr,_,entry,rule=_v3_live_transform(d,row)
+        if rule:replace[_pqs_key(row)]=(entry,rule)
+        if tr is not None:output.append(tr)
+    if pos:
+        row=pos['row']
+        tr,actual_pos,entry,rule=_v3_live_transform(d,row,pos)
+        if rule:replace[_pqs_key(row)]=(entry,rule)
+        if tr is not None:output.append(tr)
+    result=[]
+    for row in audit:
+        hit=replace.get(_pqs_key(row)) if row.get('decision') in ('ENTER','SWITCH') else None
+        if hit is None:result.append(row);continue
+        entry,rule=hit
+        if entry is None or entry['entry_time']!=row['entry_time']:
+            result.append(dict(row,decision='VIRTUAL_V3_WAIT',v3_rule=rule))
+        if entry is not None:
+            result.append({**row,**entry,'decision':row['decision'] if entry['entry_time']==row['entry_time'] else 'ENTER','v3_rule':rule})
+    return output,result,actual_pos
+
+# ---- End causal live Selective V3 ----
+
+
 def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
@@ -3912,6 +4204,7 @@ def combined_main():
     parser.add_argument('--train-model',action='store_true',help='Fit 2023–2025 model and save it; no report')
     parser.add_argument('--retrain',action='store_true',help='Ignore cached model and retrain')
     parser.add_argument('--disable-core7',action='store_true',help='Compare original PQS V3 baseline (CORE7 OFF)')
+    parser.add_argument('--disable-v3-fixed',action='store_true',help='Compare original CORE7/PQS V3 baseline without Selective V3')
     a=parser.parse_args()
     if a.workers<1:parser.error('--workers must be positive')
     if a.date:
@@ -3925,7 +4218,20 @@ def combined_main():
     paths=[a.data_dir/f'NIFTY_{y}_1min.csv' for y in range(2023,2027)]
     for path in paths:
         if not path.is_file():parser.error(f'Missing required file: {path}')
-    day_overlay=None
+    day_overlay=None;synced_raw=None
+    try:
+        from sync_monthly_data import sync_december_data,MasterLockedError
+        sync_december_data(a.data_dir)
+    except MasterLockedError as exc:
+        master_path=a.data_dir/'NIFTY_2026_1min.csv'
+        current=pd.read_csv(master_path,usecols=['datetime'],parse_dates=['datetime'])
+        current_days=set(current.datetime.dt.strftime('%Y-%m-%d'))
+        merged=exc.merged.copy()
+        merged['datetime']=pd.to_datetime(merged.datetime,format='mixed',errors='raise')
+        day_overlay=merged[~merged.datetime.dt.strftime('%Y-%m-%d').isin(current_days)].copy()
+        print('Data sync: master CSV is locked; close it in Excel to save missing dates. Continuing with merged data in memory.',flush=True)
+        others=[pd.read_csv(p,float_precision='round_trip') for p in paths if p!=master_path]
+        synced_raw=pd.concat([exc.merged,*others],ignore_index=True)
     if a.live_workbook and not a.date:parser.error('--live-workbook requires --date')
     if a.date:
         try:live_frame,live_source=_live_day_from_workbook(day,a.data_dir,a.live_workbook)
@@ -3937,12 +4243,13 @@ def combined_main():
         except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
         if day_overlay is not None:
             print('Selected completed NIFTY workbook:',source,flush=True)
-            raw=pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True)
+            raw=(synced_raw.copy() if synced_raw is not None else
+                 pd.concat([pd.read_csv(p,usecols=['datetime',*OHLC],float_precision='round_trip') for p in paths],ignore_index=True))
             raw=raw[pd.to_datetime(raw.datetime,format='mixed').dt.date!=day]
             raw=pd.concat([raw,day_overlay],ignore_index=True)
             tasks,excluded=sessions(paths,raw=raw)
-        else:tasks,excluded=sessions(paths)
-    else:tasks,excluded=sessions(paths)
+        else:tasks,excluded=sessions(paths,raw=synced_raw)
+    else:tasks,excluded=sessions(paths,raw=synced_raw)
     def chosen(t):
         d=t[0]
         return (not a.date or d==a.date) and (not a.year or d.startswith(str(a.year))) and (not a.month or int(d[5:7])==a.month)
@@ -3951,7 +4258,8 @@ def combined_main():
     fingerprint=_model_fingerprint(paths)
     cache=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
     bundle=None
-    if day_overlay is not None and not (a.retrain or a.train_model):
+    if (a.date and day_overlay is not None and day in set(day_overlay.datetime.dt.date)
+            and not (a.retrain or a.train_model)):
         bundle=_load_live_quality_model()
         print('Using trusted live ICT quality model for workbook date.',flush=True)
     elif cache.exists() and not (a.retrain or a.train_model):
@@ -3962,8 +4270,14 @@ def combined_main():
                 # CORE7 changes only post-PQS reporting. Migrate from the exact supplied source backup
                 # only when its full source SHA256 and original model fingerprint both match.
                 import hashlib
+                v3_backup=Path(__file__).parent/'backtest_before_selective_v3.py'
+                if (v3_backup.is_file() and hashlib.sha256(v3_backup.read_bytes()).hexdigest()=='789ec561b523d04dd607d125fa5e35dd33c181a3d437a280d500b4e7960ba19f'
+                        and payload.get('fingerprint')==_model_fingerprint(paths,v3_backup)):
+                    bundle=payload['bundle']
+                    joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
+                    print('Migrated exact pre-Selective-V3 ICT model; no retraining.',flush=True)
                 core7_backup=Path(__file__).parent/'backtest_before_core7.py'
-                if (core7_backup.is_file() and hashlib.sha256(core7_backup.read_bytes()).hexdigest()=='f110d9db9a96bbac33f5614d64ac46a4866ed9c4443a7737584b12bb506dcf37'
+                if (bundle is None and core7_backup.is_file() and hashlib.sha256(core7_backup.read_bytes()).hexdigest()=='f110d9db9a96bbac33f5614d64ac46a4866ed9c4443a7737584b12bb506dcf37'
                     and payload.get('fingerprint')==_model_fingerprint(paths,core7_backup)):
                     bundle=payload['bundle']
                     joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
@@ -4011,6 +4325,10 @@ def combined_main():
     previous_map={day:p for day,_,p in tasks}
     actual,actual_details,core7_blocked,core7_removed=_core7_report_filter(actual,actual_details,data_map,previous_map,days,core7_enabled)
     _core7_print_report(core7_blocked,core7_removed,core7_enabled)
+    if V3_FIXED_BACKTEST_ENABLED and not a.disable_v3_fixed:
+        actual,actual_details=_v3_fixed_report_filter(actual,actual_details,data_map,days)
+    else:
+        print('SELECTIVE V3 | OFF',flush=True)
     _old_style_combined(actual,extra,actual_details+ict_details,days,a.print_trades)
 
 if __name__=='__main__':

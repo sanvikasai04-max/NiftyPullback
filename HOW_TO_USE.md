@@ -39,7 +39,7 @@ Use your installed Python or activate the virtual environment before running the
 
 ## Run from CSV — terminal output only
 
-Before each backtest, the program checks `data/nifty_2026_dec*.xlsx` (case insensitive) and adds complete December 2026 trading dates missing from `data/NIFTY_2026_1min.csv`. Dates already present are left unchanged, including partial dates; repeated runs do not duplicate them. The Excel files stay unchanged. Incomplete or invalid new sessions are skipped with a message. Install the updated requirements for Excel support (`python -m pip install -r requirements.txt`). Close the master CSV in Excel before running so Windows can replace it safely. If replacement is denied but direct writing is allowed, the program keeps a `.bak` copy before writing. If the master is fully locked, the backtest continues using the merged data in memory and prints that the master was not saved; release the lock and run again to save the missing dates. This startup step updates the master CSV; the backtest itself still prints results without report files.
+At startup, the backtest checks `data/nifty_2026_dec*.xlsx` (case insensitive) and adds complete December 2026 sessions missing from `data/NIFTY_2026_1min.csv`. Dates already present are left unchanged; repeated runs do not duplicate them. The Excel workbook stays unchanged. Incomplete or invalid new sessions are skipped with a message. Install the Excel dependency with `python -m pip install -r requirements.txt`. Close the yearly CSV in Excel before running so Windows can replace it safely. The sync keeps a `.bak` copy if it needs the direct-write fallback. If the yearly CSV is fully locked, this run uses the merged data in memory and prints that the master was not saved; close Excel and rerun to persist the missing dates. The backtest prints results without creating report files.
 
 ```powershell
 # All four years (default SMC59 profile)
@@ -87,13 +87,6 @@ reads the available consecutive NIFTY candles and prints completed exits and
 the current open entry with its NIFTY stop. It labels this as a partial live
 snapshot and does not report final daily P/L. Run it again after new candles
 arrive to refresh the snapshot.
-
-The validated December command (`python -B backtest/backtest.py --year 2026 --month 12`) should end with:
-
-```
-TOTAL 19 W=12 L=7 FLAT=0 NET=747.05 INDEX POINTS
-Terminal only: no report files or cached results written.
-```
 
 Monthly, yearly and setup summaries are always printed. Daily summary is printed for up to 31 selected sessions. The annual 2026 data starts March 2 and ends December 11. Each regular session has exactly 375 completed, start-labelled IST candles (09:15–15:29). Known incomplete sessions are excluded. Modeled entries use the next-minute index open; costs are 2 index points per trade. Results are index points, not option premium points or rupees.
 
