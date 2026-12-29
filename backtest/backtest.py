@@ -3313,6 +3313,12 @@ def _idle_run(day,cfg,base_map,data_map,signals,details=None,prefix=False,open_s
     elif first[3]<0 and same_direction_retry and entries[i]==(1 if first[1]=='CE' else -1):
      reclaim,bos=entry_context[i]
      if i-ix[first[5]]<=3 and first[4]>=20 and reclaim<.5 and not bos:continue
+     # Countertrend protection: loss-only same-direction ICT retry.
+     # Use the five completed candles before the signal; no future candles.
+     j=i-1;retry_side=entries[i]
+     _,_,_,_,_,retry_bos,retry_trend,retry_phase=_score_features(data_map[day],retry_side,j)
+     opposing=np.sum(retry_side*(c[j-5:j]-o[j-5:j])<0)
+     if not retry_bos and not retry_trend and (opposing==5 or (opposing>=4 and not retry_phase)):continue
      setup=ICT_RETRY_SETUP
     else:continue
    s=entries[i];e=o[i];pos=(i,s,e,e-s*risk,0.);count+=1;mae=0.
