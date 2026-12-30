@@ -308,6 +308,7 @@ def fast_stop_event(position, candle):
              'net': round(direction * (exit_price - entry) - 2.0, 2),
              'mfe': float(position.get('peak', 0.0)),
              'mae': float(position.get('mae', 0.0))}
+    if position.get('exit_rule_context'):event['exit_rule_context']=position['exit_rule_context']
     return event
 
 
@@ -350,10 +351,12 @@ def evaluate(raw, now, profile, history=None):
     # next candle to complete would send the entry roughly one minute late.
     opening = completed.iloc[-1]
     next_minute = latest + pd.Timedelta(minutes=1)
-    result = adapter.decision(completed.copy(),
-        {'datetime': next_minute, 'open': float(opening.close)}, previous, profile,
-        adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
-        **({'pqs_context':pqs_context} if pqs_context is not None else {}))
+    with adapter.engine.exit_rule_diagnostics() as diagnostics:
+        result = adapter.decision(completed.copy(),
+            {'datetime': next_minute, 'open': float(opening.close)}, previous, profile,
+            adapter.engine.CORE_OPTIONS if profile == 'CORE' else adapter.engine.DEFAULT_OPTIONS,
+            **({'pqs_context':pqs_context} if pqs_context is not None else {}))
+    result['exit_rule_diagnostics']=diagnostics
     # One replay now covers the latest completed bar and the next-minute entry
     # estimate; the durable ledger suppresses repeated completed exits.
     exits = result.pop('completed_exits', [])
@@ -362,6 +365,11 @@ def evaluate(raw, now, profile, history=None):
     result['actions'] = sorted(recovered + result['actions'],
         key=lambda e: (e.get('exit_time') if e['action'] == 'EXIT' else e.get('entry_time', ''),
                        0 if e['action'] == 'EXIT' else 1))
+    for event in result['actions']:
+        if event.get('action')!='EXIT':continue
+        diag=diagnostics.get('|'.join(position_identity(event)),{})
+        if diag.get('exit_time')==event.get('exit_time') and diag.get('exit_reason')==event.get('reason') and diag.get('exit_context'):
+            event['exit_rule_context']=diag['exit_context']
     result['confirmed_at'] = now.astimezone(IST).isoformat()
     result['source_latest'] = str(latest)
     result['mark_spot'] = float(opening.close)
@@ -382,7 +390,31 @@ class AlertLedger:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=5)
         self.db.execute('CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS exit_rule_context (mode TEXT NOT NULL, identity TEXT NOT NULL, reason TEXT NOT NULL, stop REAL NOT NULL, context TEXT NOT NULL, PRIMARY KEY(mode, identity))')
         self.db.commit()
+
+    def rule_context(self, mode, identity, reason):
+        row=self.db.execute('SELECT context FROM exit_rule_context WHERE mode=? AND identity=? AND reason=?',(mode,identity,reason)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_rule_context(self, mode, identity, reason, stop, context):
+        previous=self.db.execute('SELECT reason,stop FROM exit_rule_context WHERE mode=? AND identity=?',(mode,identity)).fetchone()
+        if previous and previous[0]==reason and abs(previous[1]-stop)<0.000001:return False
+        with self.db:
+            self.db.execute('INSERT OR REPLACE INTO exit_rule_context VALUES (?,?,?,?,?)',(mode,identity,reason,stop,json.dumps(context,default=adapter.encode)))
+        return True
+
+    def rule_summary(self,mode,day):
+        stats={r:[0,0,0,0,0.] for r in adapter.engine.EXIT_RULE_NAMES}
+        for status,raw in self.db.execute('SELECT status,payload FROM alerts'):
+            try:
+                payload=json.loads(raw);event=payload.get('event',{})
+                if payload.get('execution_mode')!=mode or event.get('action')!='EXIT' or event.get('date')!=day:continue
+                name=str(event.get('reason','')).split('_')[0]
+                if name not in stats or event.get('net') is None:continue
+                pnl=float(event['net']);st=stats[name];st[0]+=1;st[1]+=pnl>0;st[2]+=pnl<0;st[3]+=pnl==0;st[4]+=pnl
+            except (ValueError,TypeError,AttributeError):continue
+        return stats
 
     def claim(self, key, payload):
         with self.db:
@@ -479,6 +511,17 @@ def alert_text(result, event, send_started_at=None, broker_state=None):
                   f'Exit  : {event.get("exit_time", "-")} IST (model candle)',
                   f'Best move: {float(event["mfe"]):+.2f} NIFTY pts' if event.get('mfe') is not None else 'Best move: unavailable',
                   f'NIFTY P/L: {gross:+.2f} gross | {float(event["net"]):+.2f} net pts']
+    if exiting and _exit_rule_name(event.get('reason')):
+        ctx=event.get('exit_rule_context') or {}
+        if ctx:
+            lines.append(f'Rule triggered: {ctx.get("trigger_minute","-")} | Locked: {ctx.get("lock_points","-")} index pts')
+        if str(event.get('reason','')).startswith('R3_'):
+            if all(k in ctx for k in ('old_ce','new_ce','old_pe','new_pe')):
+                if ctx.get('strike') is not None:lines.append(f'Strike: {ctx["strike"]:.0f} | Expiry: {ctx.get("expiry","-")}')
+                lines.extend([f'Premium peaks: {ctx["old_peak_time"]} → {ctx["new_peak_time"]}',
+                              f'CE: {ctx["old_ce"]:.2f} → {ctx["new_ce"]:.2f} | PE: {ctx["old_pe"]:.2f} → {ctx["new_pe"]:.2f}',
+                              f'Own: {ctx["own_change_pct"]:+.2f}% | Opposite: {ctx["opposite_change_pct"]:+.2f}% | Divergence: {ctx["divergence_pct_points"]:+.2f} pp'])
+            else:lines.append('Premium trigger evidence unavailable; see earlier RULE_ARMED log.')
     if result.get('delivery_mode') == 'FAST_COMPLETED_NIFTY_STOP_EXIT':
         delivery_note = 'Stop checked immediately after fetched completed candle; no intraminute trigger or 15-second fill guarantee.'
     elif exiting:
@@ -570,6 +613,35 @@ class EntryAudit:
             stream.write(json.dumps(record, default=adapter.encode, allow_nan=False)+'\n')
 
 
+def _exit_rule_name(reason):
+    key=str(reason or '').split('_')[0]
+    return key if key in adapter.engine.EXIT_RULE_NAMES else None
+
+def _rule_summary_log(logger,ledger,mode,day):
+    if ledger is None:return
+    try:
+        stats=ledger.rule_summary(mode,day)
+        for name,(n,w,l,f,pnl) in stats.items():
+            logger.info('RULE_STATS_LIVE mode=%s date=%s rule=%s exits=%s wins=%s losses=%s flat=%s model_index_pnl=%+.2f',mode,day,name,n,w,l,f,pnl)
+    except (sqlite3.Error,ValueError,TypeError):
+        logger.warning('RULE_STATS_UNAVAILABLE mode=%s',mode)
+
+def _log_rule_position(logger,ledger,result,position,previous):
+    if not position:return
+    row=position['row'];identity='|'.join(position_identity(row));mode=result['execution_mode']
+    rule=position.get('stop_reason');ctx=position.get('exit_rule_context')
+    diag=result.get('exit_rule_diagnostics',{}).get(identity,{})
+    if diag.get('premium') is not None:
+        info=diag['premium']
+        logger.info('R3_DATA_STATUS mode=%s trade=%s source=%s paired_completed_minutes=%s last_valid_minute=%s status=%s',mode,identity,info['source'],info['paired_completed_minutes'],info['last_usable_minute'],info['status'])
+    if not _exit_rule_name(rule):return
+    changed=not previous or position_identity(row)!=position_identity(previous['row']) or rule!=previous.get('stop_reason') or abs(float(position['stop'])-float(previous['stop']))>1e-6
+    if ledger is not None and ctx:
+        try:changed=ledger.save_rule_context(mode,identity,rule,float(position['stop']),ctx) or changed
+        except (sqlite3.Error,TypeError,ValueError):logger.warning('RULE_CONTEXT_SAVE_FAILED trade=%s',identity)
+    if changed:
+        logger.info('RULE_ARMED mode=%s trade=%s rule=%s old_index_stop=%s new_index_stop=%.2f mfe=%s evidence=%s',mode,identity,rule,previous.get('stop') if previous and position_identity(row)==position_identity(previous['row']) else row.get('sl'),float(position['stop']),position.get('peak'),json.dumps(ctx or {},default=adapter.encode,sort_keys=True))
+
 def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, audit=None, broker=None, entry_audit=None):
     def record_entry(status, key, event, broker_status=None, broker_state=None):
         if entry_audit is None:
@@ -583,6 +655,12 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
         if event['action'] == 'EXIT' and not include_exits:
             continue
         key = event_key(result, event)
+        rule=_exit_rule_name(event.get('reason')) if event.get('action')=='EXIT' else None
+        if rule and not event.get('exit_rule_context') and ledger is not None:
+            try:
+                context=ledger.rule_context(result.get('execution_mode','paper'),'|'.join(position_identity(event)),event['reason'])
+                if context:event['exit_rule_context']=context
+            except (sqlite3.Error,TypeError,ValueError):logger.warning('RULE_CONTEXT_READ_FAILED trade=%s',event.get('entry_time'))
         broker_status = None
         broker_state = None
         if event['action'] == 'ENTRY_BLOCKED':
@@ -598,7 +676,9 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
                 broker_state = order_state
                 if order_state.get('ignored'):
                     continue
+                if rule:logger.info('RULE_EXIT_BROKER mode=live trade=%s rule=%s state=%s order_id=%s order_status=%s reported_fill=%s','|'.join(position_identity(event)),event.get('reason'),broker_status,order_state.get('dhan_order_id'),order_state.get('dhan_order_status'),order_state.get('dhan_fill'))
             except Exception as exc:
+                if rule:logger.error('RULE_EXIT_BROKER_FAILED mode=%s trade=%s rule=%s error=%s',result.get('execution_mode'),'|'.join(position_identity(event)),event.get('reason'),type(exc).__name__)
                 record_entry('BROKER_BLOCKED', key, event)
                 logger.error('BROKER_BLOCKED signal=%s reason=%s', key, exc)
                 raise
@@ -616,6 +696,9 @@ def deliver(result, ledger, sender, logger, dry_run=False, include_exits=True, a
                 audit.write('DUPLICATE_SUPPRESSED', key)
             logger.info('DUPLICATE_SUPPRESSED signal=%s %s', event['signal_time'], event['side'])
             continue
+        if rule:
+            logger.info('RULE_EXIT mode=%s trade=%s rule=%s exit_time=%s index_entry=%.2f index_exit=%.2f index_net=%+.2f mfe=%s broker_status=%s evidence=%s',result.get('execution_mode','paper'),'|'.join(position_identity(event)),event['reason'],event.get('exit_time'),float(event['entry']),float(event['exit_price']),float(event['net']),event.get('mfe'),broker_status or 'PAPER_MODEL_ONLY',json.dumps(event.get('exit_rule_context') or {},default=adapter.encode,sort_keys=True))
+            _rule_summary_log(logger,ledger,result.get('execution_mode','paper'),event.get('date'))
         try:
             sender(message)
         except Exception:
@@ -674,6 +757,152 @@ def announce_start(ledger, sender, logger, audit, profile, source, dry_run=False
         audit.write('STARTUP_SENT', key)
         logger.info('TELEGRAM_STARTUP_SENT')
 
+
+class PremiumTracker:
+    """Best-effort, read-only quote sampler. No order API or synchronous quote
+    request in the trading loop. Per-mode daily CSV stores raw observations.
+    """
+    COLUMNS=('trade_id','mode','quote_received_at','entry_time','side','expiry',
+             'strike','ce_id','pe_id','ce_ltp','pe_ltp','last_nifty_close','nifty_close_time')
+
+    def __init__(self, mode, master, logger, client_id, token, interval=5.0, session=None, directory=None):
+        import threading
+        self.mode=mode
+        self.master=Path(master)
+        self.logger=logger
+        self.client_id=client_id
+        self.token=token
+        self.interval=interval
+        self.directory=Path(directory or os.environ.get('NIFTY_PREMIUM_DIR') or ROOT/'data'/'premium')
+        self.http=session or requests.Session()
+        self.lock=threading.Lock()
+        self.wake=threading.Event()
+        self.closed=False
+        self.job=None
+        self.generation=0
+        self.capture_count=0;self.last_capture_minute=None;self.last_close_minute=None
+        self.thread=threading.Thread(target=self._run,name='premium-observer',daemon=True)
+
+    def start(self):
+        if self.client_id and self.token:
+            self.logger.info('PREMIUM_TRACKER_STARTED mode=%s interval_seconds=%s directory=%s',self.mode,self.interval,self.directory)
+            self.thread.start()
+        else:self.logger.warning('PREMIUM_TRACKER_UNAVAILABLE missing data credentials')
+
+    def update(self, row=None, contract=None, spot=None, spot_time=None):
+        identity='|'.join(position_identity(row)) if row else None
+        with self.lock:
+            old=self.job['identity'] if self.job else None
+            if identity!=old:
+                self.generation+=1
+                if old:self.logger.info('PREMIUM_TRACKING_STOP mode=%s trade=%s samples_this_run=%s',self.mode,old,self.capture_count)
+                self.capture_count=0;self.last_capture_minute=None;self.last_close_minute=None
+                if identity:self.logger.info('PREMIUM_TRACKING_START mode=%s trade=%s',self.mode,identity)
+            self.job={'identity':identity,'row':dict(row),'contract':dict(contract) if contract else None,
+                      'spot':spot,'spot_time':spot_time} if identity else None
+        if identity!=old:self.wake.set()
+
+    def close(self):
+        with self.lock:
+            if self.job:self.logger.info('PREMIUM_TRACKING_STOP mode=%s trade=%s samples_this_run=%s reason=MONITOR_STOP',self.mode,self.job['identity'],self.capture_count)
+            self.closed=True;self.job=None;self.generation+=1
+        self.wake.set()
+        if self.thread.is_alive():self.thread.join(timeout=5)
+
+    def _resolve(self, job):
+        from broker import resolve_atm
+        row=job['row'];contract=job['contract'] or resolve_atm(self.master,float(row['entry']),row['side'],row['date'])
+        if contract['side']!=row['side']:raise ValueError('contract direction mismatch')
+        frame=pd.read_csv(self.master,dtype=str)
+        expiry=pd.to_datetime(frame.SEM_EXPIRY_DATE,errors='coerce').dt.strftime('%Y-%m-%d')
+        strike=pd.to_numeric(frame.SEM_STRIKE_PRICE,errors='coerce')
+        matches=frame[(expiry==str(contract['expiry']))&(strike==float(contract['strike']))&
+                      frame.SEM_TRADING_SYMBOL.str.startswith('NIFTY-',na=False)&
+                      frame.SEM_EXM_EXCH_ID.eq('NSE')&frame.SEM_SEGMENT.eq('D')&
+                      frame.SEM_INSTRUMENT_NAME.eq('OPTIDX')]
+        ids={}
+        for side in ('CE','PE'):
+            choices=matches.loc[matches.SEM_OPTION_TYPE.eq(side),'SEM_SMST_SECURITY_ID'].drop_duplicates()
+            if len(choices)!=1 or not str(choices.iloc[0]).isdigit():raise ValueError('no unique matching CE/PE pair')
+            ids[side]=str(choices.iloc[0])
+        if ids[row['side']]!=str(contract['security_id']):raise ValueError('entry contract differs from master')
+        return contract,ids
+
+    def _quote(self, ids):
+        response=self.http.post('https://api.dhan.co/v2/marketfeed/quote',
+              json={'NSE_FNO':[int(ids['CE']),int(ids['PE'])]},
+              headers={'access-token':self.token,'client-id':self.client_id,'Accept':'application/json','Content-Type':'application/json'},
+              timeout=4)
+        response.raise_for_status()
+        payload=response.json()
+        if payload.get('status')!='success':raise ValueError('paired quote unsuccessful')
+        quotes=payload['data']['NSE_FNO']
+        prices=[float(quotes[ids[s]]['last_price']) for s in ('CE','PE')]
+        if not all(np.isfinite(x) and x>0 for x in prices):raise ValueError('invalid option LTP')
+        return prices
+
+    def _append(self,job,contract,ids,prices,stamp):
+        import csv
+        day=job["row"]["date"]
+        path=self.directory/(f'NIFTY_{day}.csv' if self.mode=='live' else f'NIFTY_{day}_paper.csv')
+        path.parent.mkdir(parents=True,exist_ok=True)
+        # Append only; separate identity for every trade. A restart cannot erase data.
+        with path.open('a',newline='',encoding='utf-8') as f:
+            if f.tell()==0:csv.writer(f).writerow(self.COLUMNS)
+            csv.writer(f).writerow((job['identity'],self.mode,stamp.isoformat(timespec='seconds'),
+                job['row']['entry_time'],job['row']['side'],contract['expiry'],contract['strike'],
+                ids['CE'],ids['PE'],prices[0],prices[1],job['spot'],job['spot_time']))
+        self.capture_count+=1
+        minute=stamp.strftime('%Y-%m-%d %H:%M')
+        if minute!=self.last_capture_minute:
+            self.last_capture_minute=minute
+            self.logger.info('PREMIUM_CAPTURE_OK mode=%s trade=%s at=%s strike=%s expiry=%s CE=%.2f PE=%.2f samples=%s file=%s',self.mode,job['identity'],stamp.isoformat(timespec='seconds'),contract['strike'],contract['expiry'],prices[0],prices[1],self.capture_count,path)
+        if stamp.second>=40 and minute!=self.last_close_minute:
+            self.last_close_minute=minute
+            self.logger.info('PREMIUM_CLOSE_SAMPLE_OK mode=%s trade=%s at=%s CE=%.2f PE=%.2f eligible_after_minute_close=true',self.mode,job['identity'],stamp.isoformat(timespec='seconds'),prices[0],prices[1])
+
+    def _run(self):
+        resolved=None;resolved_generation=-1;last_error=None
+        while True:
+            with self.lock:
+                if self.closed:return
+                job=self.job;generation=self.generation
+            if job:
+                try:
+                    now=datetime.now(IST)
+                    if job['row']['date']==now.strftime('%Y-%m-%d') and '09:15'<=now.strftime('%H:%M')<='15:29':
+                        if generation!=resolved_generation:
+                            resolved=self._resolve(job);resolved_generation=generation
+                            self.logger.info('PREMIUM_CONTRACT_RESOLVED mode=%s trade=%s strike=%s expiry=%s CE_id=%s PE_id=%s',self.mode,job['identity'],resolved[0]['strike'],resolved[0]['expiry'],resolved[1]['CE'],resolved[1]['PE'])
+                        contract,ids=resolved
+                        prices=self._quote(ids);stamp=datetime.now(IST)
+                        with self.lock:
+                            # An in-flight response from the old trade is discarded on exit/switch.
+                            if not self.closed and generation==self.generation and self.job and stamp.date()==now.date() and stamp.strftime('%H:%M')<='15:29':
+                                self._append(self.job,contract,ids,prices,stamp)
+                        last_error=None
+                except Exception as exc:
+                    detail=type(exc).__name__
+                    if detail!=last_error:self.logger.warning('PREMIUM_TRACKER_UNAVAILABLE %s; R3 waits for valid quotes',detail)
+                    last_error=detail
+            self.wake.wait(self.interval)
+            self.wake.clear()
+
+def premium_track_position(tracker,result,broker,ledger):
+    """Use actual submitted/confirmed trade identity, never a virtual signal."""
+    if tracker is None:return
+    pos=result.get('position')
+    row=pos.get('row') if pos else None
+    if broker is not None:
+        state=broker._state()
+        # Actual contract selected by order path. An unconfirmed order is not a trade.
+        opened=state.get('status')=='OPEN' or (state.get('status')=='OPEN_UNVERIFIED' and str(state.get('dhan_order_status','')).upper()=='TRADED')
+        if row and opened and state.get('identity')=='|'.join(position_identity(row)):
+            tracker.update(row,state['contract'],result.get('mark_spot'),result.get('source_latest'))
+        else:tracker.update()
+    elif row and paper_entry_confirmed(result,ledger):
+        tracker.update(row,None,result.get('mark_spot'),result.get('source_latest'))
+    else:tracker.update()
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -756,6 +985,9 @@ def main():
     source = ', '.join(str(p) for p in a.file) if a.file else str(a.data_dir or 'shared NIFTY file')
     broker = None
     marker = None
+    tracker = None
+    # The shared engine reads only this execution mode's premium CSV.
+    os.environ['NIFTY_PREMIUM_MODE']=a.mode
     if a.mode == 'live':
         from broker import Broker
         broker = Broker(os.environ.get('DHAN_TRADE_CLIENT_ID',''),
@@ -768,6 +1000,11 @@ def main():
                              os.environ.get('DHAN_DATA_CLIENT_ID') or os.environ.get('DHAN_CLIENT_ID') or os.environ.get('DHAN_TRADE_CLIENT_ID'),
                              os.environ.get('DHAN_DATA_ACCESS_TOKEN') or os.environ.get('DHAN_ACCESS_TOKEN') or os.environ.get('DHAN_TRADE_ACCESS_TOKEN'),
                              broker_state=a.broker_state if a.mode == 'live' else None)
+    if not a.dry_run and a.include_exits and session_phase(now,a.allow_weekend)!='closed':
+        tracker=PremiumTracker(a.mode,a.scrip_master,logger,
+            os.environ.get('DHAN_DATA_CLIENT_ID') or os.environ.get('DHAN_CLIENT_ID') or os.environ.get('DHAN_TRADE_CLIENT_ID'),
+            os.environ.get('DHAN_DATA_ACCESS_TOKEN') or os.environ.get('DHAN_ACCESS_TOKEN') or os.environ.get('DHAN_TRADE_ACCESS_TOKEN'))
+        tracker.start()
     announce_start(ledger, adapter.telegram, logger, audit, a.profile, source, a.dry_run, a.include_exits, a.mode)
     if session_phase(now, a.allow_weekend) == 'closed':
         logger.info('SESSION_CLOSED: stop at 15:30 IST; weekends skipped')
@@ -779,6 +1016,8 @@ def main():
     logger.info('START: shared-file reader only; 09:14-15:30 IST; profile=%s; dry_run=%s; entries use latest completed signal candle with prior-close next-minute open estimate; active stops use fast fetched-candle checks',
                 a.profile, a.dry_run)
     logger.info('ENTRY_TYPES_DISABLED %s', ','.join(adapter.engine.DISABLED_ENTRY_TYPES))
+    logger.info('EXIT_RULE_CONFIG mode=%s %s',a.mode,' '.join(f'{r}={"ON" if getattr(adapter.engine,"EXIT_"+r+"_ENABLED",False) else "OFF"}' for r in adapter.engine.EXIT_RULE_NAMES))
+    _rule_summary_log(logger,ledger,a.mode,now.date().isoformat())
     try:
         history = load_previous(a.previous_file, now.date())
         history_loaded = True
@@ -810,6 +1049,11 @@ def main():
                     fast_read_at = datetime.now(IST).isoformat(timespec='seconds')
                     fast_candle = fast_candle_for(fast_payload, expected)
                     stop_position = (broker.index_position() if broker is not None else active_position)
+                    if stop_position and _exit_rule_name(stop_position.get('stop_reason')) and ledger is not None:
+                        try:
+                            ctx=ledger.rule_context(a.mode,'|'.join(position_identity(stop_position['row'])),stop_position['stop_reason'])
+                            if ctx:stop_position={**stop_position,'exit_rule_context':ctx}
+                        except (sqlite3.Error,TypeError,ValueError):logger.warning('RULE_CONTEXT_READ_FAILED at fast stop')
                     fast_event = fast_stop_event(stop_position, fast_candle) if fast_candle else None
                     fast_exit = fast_event is not None
                     if fast_exit:
@@ -826,6 +1070,16 @@ def main():
                             history = load_previous(a.previous_file, now.date())
                             history_loaded = True
                         result = evaluate(raw, now, a.profile, history)
+                        if stop_position and str(stop_position.get('stop_reason','')).startswith(('R3_','X1_','X2_','X3_','X4_','X6_')):
+                            # The Excel fallback may have the completed candle when
+                            # the fast JSON does not; honour the previously active stop.
+                            completed_stop=raw[raw.datetime.eq(expected)]
+                            if len(completed_stop)==1:
+                                observed=completed_stop.iloc[0].to_dict()
+                                fallback=fast_stop_event(stop_position,observed)
+                                if fallback is not None:
+                                    fast_exit=True
+                                    result=fast_exit_result(a.profile,a.mode,fallback,{'saved_at':feed.updated_at},observed,datetime.now(IST).isoformat(timespec='seconds'),feed.read_at)
                         # Suppress a slow full replay that crossed the cutoff/minute.
                         finished = datetime.now(IST)
                         if session_phase(finished, a.allow_weekend) == 'closed':
@@ -860,16 +1114,29 @@ def main():
                         active_position = None
                     else:
                         position = result.get('position')
+                        # Keep a previously activated premium stop during temporary
+                        # CSV/feed outages; never loosen a known R3 stop.
+                        if position and stop_position and position_identity(position['row'])==position_identity(stop_position['row']) and str(stop_position.get('stop_reason','')).startswith(('R3_','X1_','X2_','X3_','X4_','X6_')):
+                            direction=1 if position['row']['side']=='CE' else -1
+                            if direction*(float(stop_position['stop'])-float(position['stop']))>0:
+                                position={**position,'stop':float(stop_position['stop']),'stop_reason':stop_position['stop_reason'],'exit_rule_context':stop_position.get('exit_rule_context')}
+                                result['position']=position
+                        _log_rule_position(logger,ledger,result,position,stop_position)
                         active_position = ({**position, 'checked_through': result['source_latest']}
                                            if position else None)
                         if broker is not None and position:
                             broker.update_index_position(position, result['source_latest'])
+                    try:
+                        premium_track_position(tracker,result,broker,ledger)
+                    except (OSError,ValueError,KeyError,RuntimeError) as exc:
+                        if tracker is not None:tracker.update()
+                        logger.warning('PREMIUM_TRACKER_STATE_UNAVAILABLE %s',type(exc).__name__)
                     if marker is not None and result.get('position'):
                         position_row = result['position'].get('row') or {}
-                        position_identity = '|'.join(str(position_row.get(k, ''))
+                        mark_identity = '|'.join(str(position_row.get(k, ''))
                                                      for k in ('date', 'entry_time', 'side', 'setup'))
                         matching_entry = any(event.get('action') == 'BUY_OPTION' and
-                            '|'.join(str(event.get(k, '')) for k in ('date', 'entry_time', 'side', 'setup')) == position_identity
+                            '|'.join(str(event.get(k, '')) for k in ('date', 'entry_time', 'side', 'setup')) == mark_identity
                             for event in result.get('actions', []))
                         if a.mode == 'live' and broker is not None and not matching_entry:
                             try:
@@ -877,13 +1144,13 @@ def main():
                             except Exception as exc:
                                 logger.warning('BROKER_ORDER_REFRESH_UNAVAILABLE reason=%s', type(exc).__name__)
                         if a.mode == 'paper' and not paper_entry_confirmed(result, ledger):
-                            if position_identity != last_mark_suppressed:
+                            if mark_identity != last_mark_suppressed:
                                 logger.warning('PAPER_MARK_SUPPRESSED entry alert not confirmed signal=%s entry=%s side=%s setup=%s',
                                                position_row.get('signal_time', 'unknown'),
                                                position_row.get('entry_time', 'unknown'),
                                                position_row.get('side', 'unknown'),
                                                position_row.get('setup', 'unknown'))
-                                last_mark_suppressed = position_identity
+                                last_mark_suppressed = mark_identity
                         else:
                             last_mark_suppressed = None
                             try:
@@ -922,6 +1189,8 @@ def main():
                     last_error = error
             time.sleep(a.poll)
     finally:
+        if tracker is not None:tracker.close()
+        _rule_summary_log(logger,ledger,a.mode,datetime.now(IST).date().isoformat())
         if ledger is not None:
             ledger.db.close()
         logger.info('STOP: monitor ended; shared collector untouched')

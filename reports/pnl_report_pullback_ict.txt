@@ -1,54 +1,54 @@
-C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\pullbackbot\NIFTY_SMC56_FINAL_Workspace_15591\NIFTY_Terminal_Workspace>python -B backtest/backtest.py --workers 10 --print-entries
+C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\pullbackbot\NIFTY_SMC56_FINAL_Workspace_15591\NIFTY_Terminal_Workspace>python -B backtest/backtest.py --workers 15 --print-entries
 Data sync: no missing complete December 2026 dates to add.
 EXPERIMENTAL | historical research | in-sample training years 2023–2025
 DISABLED ENTRY TYPES | INTERNAL_BOS_CONTINUATION, open_price_pullback_1, open_price_pullback_2
-Requested report sessions: 978 Excluded invalid sessions: [('2026-11-08', 70)]
+Requested report sessions: 979 Excluded invalid sessions: [('2026-11-08', 70)]
 One-time training required: 2023–2025 (model only will be cached).
-Fresh pullback sessions: 978
-Processed 25/978 pullback sessions
-Processed 50/978 pullback sessions
-Processed 75/978 pullback sessions
-Processed 100/978 pullback sessions
-Processed 125/978 pullback sessions
-Processed 150/978 pullback sessions
-Processed 175/978 pullback sessions
-Processed 200/978 pullback sessions
-Processed 225/978 pullback sessions
-Processed 250/978 pullback sessions
-Processed 275/978 pullback sessions
-Processed 300/978 pullback sessions
-Processed 325/978 pullback sessions
-Processed 350/978 pullback sessions
-Processed 375/978 pullback sessions
-Processed 400/978 pullback sessions
-Processed 425/978 pullback sessions
-Processed 450/978 pullback sessions
-Processed 475/978 pullback sessions
-Processed 500/978 pullback sessions
-Processed 525/978 pullback sessions
-Processed 550/978 pullback sessions
-Processed 575/978 pullback sessions
-Processed 600/978 pullback sessions
-Processed 625/978 pullback sessions
-Processed 650/978 pullback sessions
-Processed 675/978 pullback sessions
-Processed 700/978 pullback sessions
-Processed 725/978 pullback sessions
-Processed 750/978 pullback sessions
-Processed 775/978 pullback sessions
-Processed 800/978 pullback sessions
-Processed 825/978 pullback sessions
-Processed 850/978 pullback sessions
-Processed 875/978 pullback sessions
-Processed 900/978 pullback sessions
-Processed 925/978 pullback sessions
-Processed 950/978 pullback sessions
-Processed 975/978 pullback sessions
-Processed 978/978 pullback sessions
+Fresh pullback sessions: 979
+Processed 25/979 pullback sessions
+Processed 50/979 pullback sessions
+Processed 75/979 pullback sessions
+Processed 100/979 pullback sessions
+Processed 125/979 pullback sessions
+Processed 150/979 pullback sessions
+Processed 175/979 pullback sessions
+Processed 200/979 pullback sessions
+Processed 225/979 pullback sessions
+Processed 250/979 pullback sessions
+Processed 275/979 pullback sessions
+Processed 300/979 pullback sessions
+Processed 325/979 pullback sessions
+Processed 350/979 pullback sessions
+Processed 375/979 pullback sessions
+Processed 400/979 pullback sessions
+Processed 425/979 pullback sessions
+Processed 450/979 pullback sessions
+Processed 475/979 pullback sessions
+Processed 500/979 pullback sessions
+Processed 525/979 pullback sessions
+Processed 550/979 pullback sessions
+Processed 575/979 pullback sessions
+Processed 600/979 pullback sessions
+Processed 625/979 pullback sessions
+Processed 650/979 pullback sessions
+Processed 675/979 pullback sessions
+Processed 700/979 pullback sessions
+Processed 725/979 pullback sessions
+Processed 750/979 pullback sessions
+Processed 775/979 pullback sessions
+Processed 800/979 pullback sessions
+Processed 825/979 pullback sessions
+Processed 850/979 pullback sessions
+Processed 875/979 pullback sessions
+Processed 900/979 pullback sessions
+Processed 925/979 pullback sessions
+Processed 950/979 pullback sessions
+Processed 975/979 pullback sessions
+Processed 979/979 pullback sessions
 ICT V38 2023 filled trades in selected sessions: 576
 ICT V38 2024 filled trades in selected sessions: 823
 ICT V38 2025 filled trades in selected sessions: 845
-ICT V38 2026 filled trades in selected sessions: 792
+ICT V38 2026 filled trades in selected sessions: 794
 Saved trained model: _ict_quality_model_v30301.joblib Training candidates: 1454 Threshold: 0.43666528205311794
 Training candidates: 1454 Quality threshold: 0.43666528205311794
 PQS V3 | blocked primary trades: 218 W: 15 L: 203 fixed-schedule net delta: 2939.61
@@ -65,9 +65,9 @@ CORE7_R7 matched: 13 W: 0 L: 13 points avoided: 201.3
 Individual rule counts overlap; the CORE7 total counts each trade once.
 CORE7 thresholds selected retrospectively on 2023–2026; not independently validated.
 SELECTIVE V3 | ON | fixed original reservations | historical only
-V3 modified or skipped: 550 Skipped: 189 Original losses skipped: 184 Losses converted: 33 Original winners sacrificed: 10 Net delta: 2044.66
+V3 modified or skipped: 551 Skipped: 189 Original losses skipped: 184 Losses converted: 33 Original winners sacrificed: 10 Net delta: 2040.96
 V3_CONT_1_5 Affected: 8 L skipped: 7 L to W: 0 W sacrificed: 0 PnL delta: 63.55
-V3_CONT_5_2 Affected: 9 L skipped: 4 L to W: 0 W sacrificed: 0 PnL delta: 45.35
+V3_CONT_5_2 Affected: 10 L skipped: 4 L to W: 0 W sacrificed: 0 PnL delta: 41.65
 V3_CONT_8_0 Affected: 102 L skipped: 27 L to W: 0 W sacrificed: 2 PnL delta: 168.75
 V3_FIXED_4_0 Affected: 25 L skipped: 11 L to W: 0 W sacrificed: 0 PnL delta: 100.2
 V3_LOCK_20_10 Affected: 14 L skipped: 0 L to W: 11 W sacrificed: 0 PnL delta: 306.8
@@ -79,89 +79,175 @@ V3_SIGNAL_2_0 Affected: 16 L skipped: 7 L to W: 0 W sacrificed: 0 PnL delta: 96.
 V3_SIGNAL_5_2 Affected: 172 L skipped: 56 L to W: 0 W sacrificed: 1 PnL delta: 72.91
 V3_SIGNAL_8_2 Affected: 59 L skipped: 20 L to W: 0 W sacrificed: 0 PnL delta: 72.5
 P51 | ON | fixed original reservations | losses improved: 51 L to W: 27 W to L: 0 W reduced: 5 PnL delta: 714.57
+RULE_EXIT_BACKTEST 2023-02-01 13:36 PE CORE rule=X2_CAP_OR_RESERVATION old_exit=14:03 new_exit=14:48 old_pnl=+59.05 new_pnl=+335.55 delta=+276.50 old_mfe=127.40 new_mfe=362.45 evidence={"baseline_exit": "14:03", "baseline_net": 59.04999999999927, "continuation_confirmed": true, "extension_minutes": 45, "reason": "X2_CAP_OR_RESERVATION", "trigger_minute": "14:03"}
+RULE_EXIT_BACKTEST 2023-03-23 09:47 CE CORE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=14:03 new_exit=13:10 old_pnl=+41.95 new_pnl=+68.00 delta=+26.05 old_mfe=99.80 new_mfe=99.80 evidence={"lock_points": 70.0, "mfe": 99.8, "new_index_stop": 17175.25, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "13:09"}
+RULE_EXIT_BACKTEST 2023-07-27 09:59 PE SMC_NEW_DOUBLE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=15:10 new_exit=12:00 old_pnl=+164.25 new_pnl=+58.00 delta=-106.25 old_mfe=211.85 new_mfe=96.60 evidence={"divergence_pct_points": -2.89, "expiry": "2023-07-27", "lock_points": 60.0, "mfe": 91.45, "new_ce": 63.15, "new_index_stop": 19755.7, "new_pe": 25.7, "new_peak_time": "11:35", "nifty_change": 2.9, "old_ce": 62.65, "old_pe": 26.25, "old_peak_time": "11:29", "opposite_change_pct": 0.8, "own_change_pct": -2.1, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 19700.0, "trigger_minute": "11:40"}
+RULE_EXIT_BACKTEST 2023-08-02 10:26 PE SMC_NEW_RANGE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=15:10 new_exit=13:08 old_pnl=+83.35 new_pnl=+68.00 delta=-15.35 old_mfe=171.55 new_mfe=85.05 evidence={"lock_points": 70.0, "mfe": 85.05, "new_index_stop": 19526.25, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "13:06"}
+RULE_EXIT_BACKTEST 2023-08-03 12:23 PE CORE rule=R3_PREMIUM_DIVERGENCE_120 old_exit=15:10 new_exit=14:40 old_pnl=+66.30 new_pnl=+85.01 delta=+18.71 old_mfe=139.50 new_mfe=139.50 evidence={"divergence_pct_points": -23.55, "expiry": "2023-08-03", "lock_points": 87.01, "mfe": 124.3, "new_ce": 20.75, "new_index_stop": 19350.34, "new_pe": 37.95, "new_peak_time": "14:00", "nifty_change": 2.65, "old_ce": 19.1, "old_pe": 44.6, "old_peak_time": "13:47", "opposite_change_pct": 8.64, "own_change_pct": -14.91, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_120", "recent_paired_price_updates": 4, "strike": 19350.0, "trigger_minute": "14:01"}
+RULE_EXIT_BACKTEST 2023-09-22 09:27 PE CORE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=10:34 new_exit=10:26 old_pnl=+48.00 new_pnl=+68.00 delta=+20.00 old_mfe=108.30 new_mfe=108.30 evidence={"lock_points": 70.0, "mfe": 108.3, "new_index_stop": 19703.75, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "10:24"}
+RULE_EXIT_BACKTEST 2023-09-29 11:33 CE CORE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=15:01 new_exit=14:50 old_pnl=+43.15 new_pnl=+58.00 delta=+14.85 old_mfe=97.95 new_mfe=97.95 evidence={"divergence_pct_points": -8.39, "expiry": "2023-10-03", "lock_points": 60.0, "mfe": 97.95, "new_ce": 72.9, "new_index_stop": 19688.0, "new_pe": 92.15, "new_peak_time": "14:34", "nifty_change": 2.25, "old_ce": 76.8, "old_pe": 89.2, "old_peak_time": "14:23", "opposite_change_pct": 3.31, "own_change_pct": -5.08, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 19750.0, "trigger_minute": "14:42"}
+RULE_EXIT_BACKTEST 2023-12-20 13:17 PE CORE rule=R1_FAST_RANGE_EXHAUSTION old_exit=13:40 new_exit=13:40 old_pnl=+66.05 new_pnl=+66.05 delta=+0.00 old_mfe=162.45 new_mfe=162.45 evidence={"lock_points": 105.59, "mfe": 162.45, "new_index_stop": 21359.16, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "13:39"}
+RULE_EXIT_BACKTEST 2024-01-24 09:31 CE CORE rule=R1_FAST_RANGE_EXHAUSTION old_exit=10:04 new_exit=10:04 old_pnl=+83.00 new_pnl=+83.00 delta=+0.00 old_mfe=153.95 new_mfe=153.95 evidence={"lock_points": 100.07, "mfe": 153.95, "new_index_stop": 21344.57, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "10:03"}
+RULE_EXIT_BACKTEST 2024-02-07 09:29 PE CORE rule=X4_FAILED_RECOVERY old_exit=13:41 new_exit=13:40 old_pnl=+44.00 new_pnl=+58.00 delta=+14.00 old_mfe=128.25 new_mfe=128.25 evidence={"lock_points": 60.0, "mfe": 128.25, "new_index_stop": 21929.1, "previous_rule_floor": null, "reason": "X4_FAILED_RECOVERY", "trigger_minute": "12:19"}
+RULE_EXIT_BACKTEST 2024-02-29 10:07 PE REVERSAL_PULLBACK_RELEASE rule=X5_OPENING_RANGE_SWEEP old_exit=11:10 new_exit=10:24 old_pnl=+48.00 new_pnl=+73.55 delta=+25.55 old_mfe=123.20 new_mfe=123.20 evidence={"action": "NEXT_OPEN_EXIT", "mfe": 123.2, "reason": "X5_OPENING_RANGE_SWEEP", "trigger_minute": "10:23"}
+RULE_EXIT_BACKTEST 2024-03-13 09:31 PE CORE rule=X1_STRUCTURAL_180 old_exit=15:02 new_exit=15:01 old_pnl=+305.80 new_pnl=+338.12 delta=+32.32 old_mfe=439.35 new_mfe=439.35 evidence={"lock_points": 340.12, "mfe": 439.35, "new_index_stop": 22004.98, "previous_rule_floor": 213.29, "reason": "X1_STRUCTURAL_180", "trigger_minute": "15:00"}
+RULE_EXIT_BACKTEST 2024-03-14 10:40 CE SMC_NEW_RANGE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=13:39 new_exit=12:49 old_pnl=+48.00 new_pnl=+68.00 delta=+20.00 old_mfe=142.05 new_mfe=142.05 evidence={"lock_points": 70.0, "mfe": 122.5, "new_index_stop": 22132.1, "previous_rule_floor": 60.0, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "12:08"}
+RULE_EXIT_BACKTEST 2024-03-28 09:45 CE CORE rule=X1_STRUCTURAL_180 old_exit=14:58 new_exit=14:55 old_pnl=+171.05 new_pnl=+200.20 delta=+29.15 old_mfe=254.50 new_mfe=254.50 evidence={"lock_points": 208.13, "mfe": 254.5, "new_index_stop": 22466.83, "previous_rule_floor": 60.0, "reason": "X1_STRUCTURAL_180", "trigger_minute": "14:54"}
+RULE_EXIT_BACKTEST 2024-04-04 09:32 PE CORE rule=X2_CAP_OR_RESERVATION old_exit=10:21 new_exit=11:06 old_pnl=+53.85 new_pnl=+130.55 delta=+76.70 old_mfe=119.75 new_mfe=185.35 evidence={"baseline_exit": "10:21", "baseline_net": 53.849999999998545, "continuation_confirmed": true, "extension_minutes": 45, "reason": "X2_CAP_OR_RESERVATION", "trigger_minute": "10:21"}
+RULE_EXIT_BACKTEST 2024-05-03 09:58 PE CORE rule=X1_STRUCTURAL_180 old_exit=15:10 new_exit=14:42 old_pnl=+287.35 new_pnl=+307.57 delta=+20.22 old_mfe=410.10 new_mfe=410.10 evidence={"lock_points": 309.57, "mfe": 410.1, "new_index_stop": 22448.58, "previous_rule_floor": 309.38, "reason": "X1_STRUCTURAL_180", "trigger_minute": "14:17"}
+RULE_EXIT_BACKTEST 2024-05-09 09:57 PE FAILED_PULLBACK_CONTINUATION rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=11:40 new_exit=10:36 old_pnl=+63.00 new_pnl=+76.10 delta=+13.10 old_mfe=110.75 new_mfe=102.65 evidence={"lock_points": 80.0, "mfe": 102.65, "new_index_stop": 22152.8, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "10:35"}
+RULE_EXIT_BACKTEST 2024-05-27 11:50 CE SMC_NEW_FVG rule=R3_PREMIUM_DIVERGENCE_80 old_exit=12:59 new_exit=12:55 old_pnl=+41.55 new_pnl=+58.00 delta=+16.45 old_mfe=87.10 new_mfe=87.10 evidence={"divergence_pct_points": -3.23, "expiry": "2024-05-28", "lock_points": 60.0, "mfe": 87.1, "new_ce": 175.5, "new_index_stop": 23083.7, "new_pe": 108.8, "new_peak_time": "12:49", "nifty_change": 0.6, "old_ce": 179.8, "old_pe": 107.9, "old_peak_time": "12:33", "opposite_change_pct": 0.83, "own_change_pct": -2.39, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 23100.0, "trigger_minute": "12:54"}
+RULE_EXIT_BACKTEST 2024-08-06 10:06 PE SMC_NEW_EARLY_IFVG rule=R1_FAST_RANGE_EXHAUSTION old_exit=12:05 new_exit=10:51 old_pnl=+74.60 new_pnl=+123.29 delta=+48.69 old_mfe=192.75 new_mfe=192.75 evidence={"lock_points": 125.29, "mfe": 192.75, "new_index_stop": 24198.46, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "10:45"}
+RULE_EXIT_BACKTEST 2024-08-20 09:38 CE CORE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=15:10 new_exit=10:44 old_pnl=+47.05 new_pnl=+58.00 delta=+10.95 old_mfe=87.10 new_mfe=87.10 evidence={"divergence_pct_points": -13.29, "expiry": "2024-08-20", "lock_points": 60.0, "mfe": 87.1, "new_ce": 87.55, "new_index_stop": 24707.2, "new_pe": 101.35, "new_peak_time": "10:33", "nifty_change": 8.5, "old_ce": 92.9, "old_pe": 94.25, "old_peak_time": "10:17", "opposite_change_pct": 7.53, "own_change_pct": -5.76, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 24750.0, "trigger_minute": "10:38"}
+RULE_EXIT_BACKTEST 2024-09-06 09:53 PE CORE rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=10:29 new_exit=10:22 old_pnl=+34.60 new_pnl=+78.00 delta=+43.40 old_mfe=102.85 new_mfe=102.85 evidence={"lock_points": 80.0, "mfe": 102.85, "new_index_stop": 24902.3, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "10:21"}
+RULE_EXIT_BACKTEST 2024-10-07 10:44 PE SMC_NEW_DOUBLE rule=R1_FAST_RANGE_EXHAUSTION old_exit=11:16 new_exit=11:09 old_pnl=+48.00 new_pnl=+99.20 delta=+51.20 old_mfe=178.60 new_mfe=178.60 evidence={"lock_points": 116.09, "mfe": 178.6, "new_index_stop": 24861.16, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "11:08"}
+RULE_EXIT_BACKTEST 2024-11-26 09:40 PE CORE rule=R3_PREMIUM_DIVERGENCE_120 old_exit=14:00 new_exit=12:56 old_pnl=+95.35 new_pnl=+106.22 delta=+10.87 old_mfe=166.75 new_mfe=154.60 evidence={"divergence_pct_points": -5.42, "expiry": "2024-11-26", "lock_points": 108.22, "mfe": 154.6, "new_ce": 100.95, "new_index_stop": 24183.93, "new_pe": 145.0, "new_peak_time": "12:31", "nifty_change": 0.0, "old_ce": 100.35, "old_pe": 152.35, "old_peak_time": "12:24", "opposite_change_pct": 0.6, "own_change_pct": -4.82, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_120", "recent_paired_price_updates": 4, "strike": 24200.0, "trigger_minute": "12:33"}
+RULE_EXIT_BACKTEST 2024-12-03 10:00 CE SMC_NEW_FVG rule=R3_PREMIUM_DIVERGENCE_80 old_exit=12:25 new_exit=12:22 old_pnl=+48.00 new_pnl=+58.00 delta=+10.00 old_mfe=107.85 new_mfe=107.85 evidence={"divergence_pct_points": -3.4, "expiry": "2024-12-03", "lock_points": 60.0, "mfe": 107.85, "new_ce": 131.25, "new_index_stop": 24397.95, "new_pe": 134.9, "new_peak_time": "12:00", "nifty_change": 5.55, "old_ce": 131.55, "old_pe": 130.75, "old_peak_time": "11:23", "opposite_change_pct": 3.17, "own_change_pct": -0.23, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 24450.0, "trigger_minute": "12:06"}
+RULE_EXIT_BACKTEST 2024-12-05 09:47 PE SMC_NEW_RANGE rule=X3_PEAK_WICK old_exit=11:03 new_exit=11:02 old_pnl=+90.15 new_pnl=+89.68 delta=-0.47 old_mfe=159.00 new_mfe=159.00 evidence={"lock_points": 91.68, "mfe": 159.0, "new_index_stop": 24362.87, "previous_rule_floor": null, "reason": "X3_PEAK_WICK", "trigger_minute": "10:59"}
+RULE_EXIT_BACKTEST 2024-12-05 14:12 CE CORE rule=X2_HARD_STOP old_exit=14:40 new_exit=14:40 old_pnl=+137.75 new_pnl=+128.27 delta=-9.48 old_mfe=186.10 new_mfe=186.10 evidence={"baseline_exit": "14:40", "baseline_net": 137.75, "continuation_confirmed": false, "extension_minutes": 0, "reason": "X2_HARD_STOP", "trigger_minute": "14:40"}
+RULE_EXIT_BACKTEST 2024-12-17 09:35 PE SWEEP_MSS_OB rule=X2_HARD_STOP old_exit=10:43 new_exit=10:44 old_pnl=+154.45 new_pnl=+141.15 delta=-13.30 old_mfe=204.50 new_mfe=204.50 evidence={"baseline_exit": "10:43", "baseline_net": 154.45, "continuation_confirmed": true, "extension_minutes": 1, "reason": "X2_HARD_STOP", "trigger_minute": "10:43"}
+RULE_EXIT_BACKTEST 2024-12-26 09:57 PE CORE rule=X3_PEAK_WICK old_exit=13:37 new_exit=13:36 old_pnl=+48.00 new_pnl=+71.40 delta=+23.40 old_mfe=137.85 new_mfe=137.85 evidence={"lock_points": 84.12, "mfe": 137.85, "new_index_stop": 23707.33, "previous_rule_floor": null, "reason": "X3_PEAK_WICK", "trigger_minute": "13:35"}
+RULE_EXIT_BACKTEST 2025-01-21 10:16 PE SMC_NEW_RANGE rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=10:44 new_exit=10:36 old_pnl=+48.00 new_pnl=+78.60 delta=+30.60 old_mfe=123.10 new_mfe=123.10 evidence={"lock_points": 80.0, "mfe": 123.1, "new_index_stop": 23170.8, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "10:35"}
+RULE_EXIT_BACKTEST 2025-02-04 10:03 PE CORE rule=X4_FAILED_RECOVERY old_exit=11:05 new_exit=11:02 old_pnl=+48.00 new_pnl=+58.00 delta=+10.00 old_mfe=124.00 new_mfe=124.00 evidence={"lock_points": 60.0, "mfe": 124.0, "new_index_stop": 23487.15, "previous_rule_floor": null, "reason": "X4_FAILED_RECOVERY", "trigger_minute": "11:01"}
+RULE_EXIT_BACKTEST 2025-02-28 09:31 PE CORE rule=X1_STRUCTURAL_180 old_exit=14:44 new_exit=13:49 old_pnl=+148.36 new_pnl=+171.80 delta=+23.44 old_mfe=214.80 new_mfe=214.80 evidence={"lock_points": 173.8, "mfe": 214.8, "new_index_stop": 22146.15, "previous_rule_floor": 68.8, "reason": "X1_STRUCTURAL_180", "trigger_minute": "13:47"}
+RULE_EXIT_BACKTEST 2025-03-26 11:46 PE SMC_NEW_RANGE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=15:10 new_exit=14:05 old_pnl=+118.15 new_pnl=+68.00 delta=-50.15 old_mfe=177.65 new_mfe=128.75 evidence={"lock_points": 70.0, "mfe": 128.75, "new_index_stop": 23559.35, "previous_rule_floor": 60.0, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "14:00"}
+RULE_EXIT_BACKTEST 2025-04-23 09:29 PE CORE rule=R4_OPEN_CLOSE_LEVEL_REJECTION old_exit=11:44 new_exit=11:03 old_pnl=+101.20 new_pnl=+145.95 delta=+44.75 old_mfe=211.35 new_mfe=211.35 evidence={"lock_points": 147.95, "mfe": 211.35, "new_index_stop": 24183.35, "previous_rule_floor": null, "reason": "R4_OPEN_CLOSE_LEVEL_REJECTION", "trigger_minute": "10:58"}
+RULE_EXIT_BACKTEST 2025-05-02 10:54 PE CORE rule=R4_OPEN_CLOSE_LEVEL_REJECTION old_exit=12:47 new_exit=12:46 old_pnl=+145.17 new_pnl=+148.99 delta=+3.82 old_mfe=215.70 new_mfe=215.70 evidence={"lock_points": 150.99, "mfe": 215.7, "new_index_stop": 24303.21, "previous_rule_floor": 60.0, "reason": "R4_OPEN_CLOSE_LEVEL_REJECTION", "trigger_minute": "12:31"}
+RULE_EXIT_BACKTEST 2025-05-14 11:40 PE REVERSAL_PULLBACK_RELEASE rule=X3_PEAK_WICK old_exit=13:25 new_exit=12:59 old_pnl=+48.00 new_pnl=+119.54 delta=+71.54 old_mfe=163.45 new_mfe=163.45 evidence={"lock_points": 121.54, "mfe": 163.45, "new_index_stop": 24577.46, "previous_rule_floor": null, "reason": "X3_PEAK_WICK", "trigger_minute": "12:51"}
+RULE_EXIT_BACKTEST 2025-05-15 13:30 CE CORE rule=X2_HARD_STOP old_exit=14:01 new_exit=14:34 old_pnl=+132.30 new_pnl=+145.70 delta=+13.40 old_mfe=184.55 new_mfe=211.00 evidence={"baseline_exit": "14:01", "baseline_net": 132.3, "continuation_confirmed": true, "extension_minutes": 33, "reason": "X2_HARD_STOP", "trigger_minute": "14:01"}
+RULE_EXIT_BACKTEST 2025-05-27 11:16 CE SMC_NEW_FVG rule=R1_FAST_RANGE_EXHAUSTION old_exit=11:37 new_exit=11:37 old_pnl=+82.10 new_pnl=+82.10 delta=+0.00 old_mfe=156.90 new_mfe=156.90 evidence={"lock_points": 101.99, "mfe": 156.9, "new_index_stop": 25007.99, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "11:36"}
+RULE_EXIT_BACKTEST 2025-06-24 13:22 PE CORE rule=R1_FAST_RANGE_EXHAUSTION old_exit=13:42 new_exit=13:55 old_pnl=+69.05 new_pnl=+75.50 delta=+6.45 old_mfe=128.00 new_mfe=151.90 evidence={"lock_points": 98.74, "mfe": 151.9, "new_index_stop": 25060.76, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "13:54"}
+RULE_EXIT_BACKTEST 2025-07-02 09:32 PE CORE rule=R3_PREMIUM_DIVERGENCE_120 old_exit=15:10 new_exit=15:00 old_pnl=+86.50 new_pnl=+125.12 delta=+38.62 old_mfe=181.60 new_mfe=181.60 evidence={"divergence_pct_points": -13.19, "expiry": "2025-07-08", "lock_points": 127.12, "mfe": 181.6, "new_ce": 54.6, "new_index_stop": 25433.23, "new_pe": 94.3, "new_peak_time": "14:42", "nifty_change": 8.05, "old_ce": 50.75, "old_pe": 99.9, "old_peak_time": "13:47", "opposite_change_pct": 7.59, "own_change_pct": -5.61, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_120", "recent_paired_price_updates": 4, "strike": 25450.0, "trigger_minute": "14:44"}
+RULE_EXIT_BACKTEST 2025-08-07 10:06 PE CORE rule=X6_HGB_PROFIT_LOCK old_exit=14:12 new_exit=14:05 old_pnl=+45.80 new_pnl=+58.00 delta=+12.20 old_mfe=130.20 new_mfe=130.20 evidence={"lock_points": 60.0, "mfe": 115.2, "new_index_stop": 24414.35, "previous_rule_floor": null, "reason": "X6_HGB_PROFIT_LOCK", "trigger_minute": "13:24"}
+RULE_EXIT_BACKTEST 2025-09-04 10:40 PE CORE rule=R4_OPEN_CLOSE_LEVEL_REJECTION old_exit=14:44 new_exit=14:31 old_pnl=+54.65 new_pnl=+78.96 delta=+24.31 old_mfe=115.65 new_mfe=115.65 evidence={"lock_points": 80.96, "mfe": 115.65, "new_index_stop": 24747.94, "previous_rule_floor": 60.0, "reason": "R4_OPEN_CLOSE_LEVEL_REJECTION", "trigger_minute": "14:30"}
+RULE_EXIT_BACKTEST 2025-10-14 11:18 PE CORE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=13:30 new_exit=12:52 old_pnl=+35.80 new_pnl=+58.00 delta=+22.20 old_mfe=87.95 new_mfe=87.95 evidence={"divergence_pct_points": -13.47, "expiry": "2025-10-14", "lock_points": 60.0, "mfe": 87.95, "new_ce": 55.1, "new_index_stop": 25088.5, "new_pe": 30.3, "new_peak_time": "12:44", "nifty_change": 4.35, "old_ce": 53.3, "old_pe": 33.7, "old_peak_time": "12:40", "opposite_change_pct": 3.38, "own_change_pct": -10.09, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 25050.0, "trigger_minute": "12:50"}
+RULE_EXIT_BACKTEST 2025-10-17 10:07 CE CORE rule=R3_PREMIUM_DIVERGENCE_120 old_exit=12:54 new_exit=12:47 old_pnl=+52.35 new_pnl=+101.22 delta=+48.87 old_mfe=147.45 new_mfe=147.45 evidence={"divergence_pct_points": -15.53, "expiry": "2025-10-21", "lock_points": 103.22, "mfe": 147.45, "new_ce": 117.8, "new_index_stop": 25737.26, "new_pe": 70.0, "new_peak_time": "12:27", "nifty_change": 3.75, "old_ce": 132.9, "old_pe": 67.2, "old_peak_time": "11:35", "opposite_change_pct": 4.17, "own_change_pct": -11.36, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_120", "recent_paired_price_updates": 4, "strike": 25750.0, "trigger_minute": "12:30"}
+RULE_EXIT_BACKTEST 2025-11-13 10:08 CE FAILED_PULLBACK_CONTINUATION rule=R3_PREMIUM_DIVERGENCE_80 old_exit=13:58 new_exit=12:36 old_pnl=+63.00 new_pnl=+58.00 delta=-5.00 old_mfe=118.45 new_mfe=95.35 evidence={"divergence_pct_points": -8.29, "expiry": "2025-11-18", "lock_points": 60.0, "mfe": 86.25, "new_ce": 133.1, "new_index_stop": 25952.25, "new_pe": 116.9, "new_peak_time": "11:27", "nifty_change": 2.2, "old_ce": 139.8, "old_pe": 112.95, "old_peak_time": "11:07", "opposite_change_pct": 3.5, "own_change_pct": -4.79, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 26000.0, "trigger_minute": "11:32"}
+RULE_EXIT_BACKTEST 2025-11-27 12:03 PE CORE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=14:11 new_exit=13:55 old_pnl=+48.00 new_pnl=+58.00 delta=+10.00 old_mfe=101.75 new_mfe=101.75 evidence={"divergence_pct_points": -5.54, "expiry": "2025-12-02", "lock_points": 60.0, "mfe": 101.75, "new_ce": 129.15, "new_index_stop": 26183.65, "new_pe": 103.8, "new_peak_time": "13:43", "nifty_change": 0.3, "old_ce": 126.5, "old_pe": 107.5, "old_peak_time": "13:27", "opposite_change_pct": 2.09, "own_change_pct": -3.44, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 26150.0, "trigger_minute": "13:48"}
+RULE_EXIT_BACKTEST 2025-12-26 09:36 PE CORE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=15:10 new_exit=15:02 old_pnl=+55.40 new_pnl=+58.00 delta=+2.60 old_mfe=95.10 new_mfe=95.10 evidence={"divergence_pct_points": -4.9, "expiry": "2025-12-30", "lock_points": 60.0, "mfe": 90.15, "new_ce": 94.55, "new_index_stop": 26043.7, "new_pe": 44.25, "new_peak_time": "14:36", "nifty_change": 0.8, "old_ce": 92.85, "old_pe": 45.65, "old_peak_time": "14:26", "opposite_change_pct": 1.83, "own_change_pct": -3.07, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 26000.0, "trigger_minute": "14:43"}
+RULE_EXIT_BACKTEST 2026-01-21 10:31 PE CORE rule=R1_FAST_RANGE_EXHAUSTION old_exit=10:59 new_exit=11:10 old_pnl=+95.10 new_pnl=+88.00 delta=-7.10 old_mfe=174.10 new_mfe=174.10 evidence={"lock_points": 113.16, "mfe": 174.1, "new_index_stop": 24981.14, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "11:09"}
+RULE_EXIT_BACKTEST 2026-01-22 10:28 PE SMC_NEW_RANGE rule=X6_HGB_PROFIT_LOCK old_exit=11:24 new_exit=11:24 old_pnl=+48.00 new_pnl=+58.00 delta=+10.00 old_mfe=111.90 new_mfe=111.90 evidence={"lock_points": 60.0, "mfe": 111.9, "new_index_stop": 25254.35, "previous_rule_floor": null, "reason": "X6_HGB_PROFIT_LOCK", "trigger_minute": "11:13"}
+RULE_EXIT_BACKTEST 2026-03-20 14:13 PE CORE rule=R4_OPEN_CLOSE_LEVEL_REJECTION old_exit=15:03 new_exit=15:01 old_pnl=+48.00 new_pnl=+81.76 delta=+33.76 old_mfe=138.25 new_mfe=138.25 evidence={"lock_points": 83.76, "mfe": 119.65, "new_index_stop": 23122.4, "previous_rule_floor": null, "reason": "R4_OPEN_CLOSE_LEVEL_REJECTION", "trigger_minute": "14:45"}
+RULE_EXIT_BACKTEST 2026-03-27 09:35 PE CORE rule=X6_HGB_PROFIT_LOCK old_exit=12:51 new_exit=12:27 old_pnl=+43.95 new_pnl=+58.00 delta=+14.05 old_mfe=111.70 new_mfe=111.70 evidence={"lock_points": 60.0, "mfe": 111.05, "new_index_stop": 22958.1, "previous_rule_floor": null, "reason": "X6_HGB_PROFIT_LOCK", "trigger_minute": "12:19"}
+RULE_EXIT_BACKTEST 2026-04-22 09:25 PE CORE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=10:43 new_exit=10:38 old_pnl=+48.00 new_pnl=+68.00 delta=+20.00 old_mfe=111.65 new_mfe=111.65 evidence={"lock_points": 70.0, "mfe": 111.65, "new_index_stop": 24395.35, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "10:29"}
+RULE_EXIT_BACKTEST 2026-04-24 09:35 PE CORE rule=X2_NO_CONTINUATION old_exit=11:21 new_exit=11:29 old_pnl=+86.05 new_pnl=+81.85 delta=-4.20 old_mfe=113.05 new_mfe=113.05 evidence={"baseline_exit": "11:21", "baseline_net": 86.04999999999927, "continuation_confirmed": false, "extension_minutes": 8, "reason": "X2_NO_CONTINUATION", "trigger_minute": "11:21"}
+RULE_EXIT_BACKTEST 2026-05-12 09:26 PE CORE rule=X2_CAP_OR_RESERVATION old_exit=13:16 new_exit=14:01 old_pnl=+111.00 new_pnl=+172.20 delta=+61.20 old_mfe=151.15 new_mfe=178.10 evidence={"baseline_exit": "13:16", "baseline_net": 111.0, "continuation_confirmed": true, "extension_minutes": 45, "reason": "X2_CAP_OR_RESERVATION", "trigger_minute": "13:16"}
+RULE_EXIT_BACKTEST 2026-05-14 11:15 CE CORE rule=X1_STRUCTURAL_180 old_exit=15:10 new_exit=14:20 old_pnl=+211.95 new_pnl=+258.88 delta=+46.93 old_mfe=316.80 new_mfe=308.75 evidence={"lock_points": 260.88, "mfe": 308.75, "new_index_stop": 23720.73, "previous_rule_floor": 157.5, "reason": "X1_STRUCTURAL_180", "trigger_minute": "14:19"}
+R1-R4 | R3 historical premium reader: oi_2026_06_12.db (DatabaseError)
+RULE_EXIT_BACKTEST 2026-06-25 13:58 PE STRUCTURE_REVERSAL rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=15:10 new_exit=14:53 old_pnl=+116.10 new_pnl=+68.00 delta=-48.10 old_mfe=137.70 new_mfe=112.90 evidence={"lock_points": 70.0, "mfe": 112.9, "new_index_stop": 24109.9, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "14:52"}
+RULE_EXIT_BACKTEST 2026-07-21 10:02 PE CORE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=14:49 new_exit=13:10 old_pnl=+38.95 new_pnl=+68.00 delta=+29.05 old_mfe=89.60 new_mfe=89.60 evidence={"lock_points": 70.0, "mfe": 89.6, "new_index_stop": 24155.5, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "13:06"}
+RULE_EXIT_BACKTEST 2026-07-24 09:35 PE CORE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=10:47 new_exit=10:39 old_pnl=+39.17 new_pnl=+58.00 delta=+18.83 old_mfe=82.35 new_mfe=82.35 evidence={"divergence_pct_points": -4.17, "expiry": "2026-07-28", "lock_points": 60.0, "mfe": 82.35, "new_ce": 162.45, "new_index_stop": 23628.8, "new_pe": 110.8, "new_peak_time": "10:23", "nifty_change": 2.4, "old_ce": 160.6, "old_pe": 114.25, "old_peak_time": "10:15", "opposite_change_pct": 1.15, "own_change_pct": -3.02, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 23600.0, "trigger_minute": "10:28"}
+R1-R4 | R3 historical premiums unavailable; set NIFTY_OPTION_DB_DIR or NIFTY_PREMIUM_REPLAY_MODE.
+RULE_EXIT_BACKTEST 2026-09-15 09:25 PE CORE rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=10:13 new_exit=10:12 old_pnl=+77.25 new_pnl=+78.00 delta=+0.75 old_mfe=104.00 new_mfe=104.00 evidence={"lock_points": 80.0, "mfe": 100.85, "new_index_stop": 23393.8, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "10:06"}
+RULE_EXIT_BACKTEST 2026-09-17 11:18 CE CORE rule=X6_HGB_PROFIT_LOCK old_exit=13:26 new_exit=13:25 old_pnl=+48.00 new_pnl=+58.00 delta=+10.00 old_mfe=121.50 new_mfe=121.50 evidence={"lock_points": 60.0, "mfe": 110.3, "new_index_stop": 23301.75, "previous_rule_floor": null, "reason": "X6_HGB_PROFIT_LOCK", "trigger_minute": "12:18"}
+RULE_EXIT_BACKTEST 2026-10-01 12:43 PE CORE rule=R1_FAST_RANGE_EXHAUSTION old_exit=13:03 new_exit=13:04 old_pnl=+105.75 new_pnl=+99.05 delta=-6.70 old_mfe=164.90 new_mfe=164.90 evidence={"lock_points": 107.19, "mfe": 164.9, "new_index_stop": 22359.01, "previous_rule_floor": null, "reason": "R1_FAST_RANGE_EXHAUSTION", "trigger_minute": "13:03"}
+RULE_EXIT_BACKTEST 2026-10-13 09:25 CE CORE rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=10:38 new_exit=10:25 old_pnl=+41.85 new_pnl=+78.00 delta=+36.15 old_mfe=124.80 new_mfe=124.80 evidence={"lock_points": 80.0, "mfe": 124.8, "new_index_stop": 22536.35, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "10:00"}
+RULE_EXIT_BACKTEST 2026-10-13 14:04 CE CORE rule=X2_CAP_OR_RESERVATION old_exit=15:00 new_exit=15:10 old_pnl=+108.55 new_pnl=+123.10 delta=+14.55 old_mfe=143.65 new_mfe=143.65 evidence={"baseline_exit": "15:00", "baseline_net": 108.55, "continuation_confirmed": true, "extension_minutes": 10, "reason": "X2_CAP_OR_RESERVATION", "trigger_minute": "15:00"}
+RULE_EXIT_BACKTEST 2026-10-15 09:32 CE CORE rule=X1_STRUCTURAL_180 old_exit=15:10 new_exit=14:39 old_pnl=+193.45 new_pnl=+234.06 delta=+40.61 old_mfe=304.65 new_mfe=304.65 evidence={"lock_points": 236.06, "mfe": 304.65, "new_index_stop": 22987.81, "previous_rule_floor": 234.36, "reason": "X1_STRUCTURAL_180", "trigger_minute": "14:04"}
+RULE_EXIT_BACKTEST 2026-10-21 11:16 PE CORE rule=X1_STRUCTURAL_180 old_exit=15:10 new_exit=15:04 old_pnl=+229.70 new_pnl=+236.80 delta=+7.10 old_mfe=292.70 new_mfe=292.70 evidence={"lock_points": 238.8, "mfe": 292.7, "new_index_stop": 22703.8, "previous_rule_floor": 238.75, "reason": "X1_STRUCTURAL_180", "trigger_minute": "15:03"}
+RULE_EXIT_BACKTEST 2026-10-23 09:31 PE CORE rule=X3_PEAK_WICK old_exit=10:42 new_exit=10:39 old_pnl=+211.36 new_pnl=+217.05 delta=+5.69 old_mfe=308.05 new_mfe=308.05 evidence={"lock_points": 238.28, "mfe": 308.05, "new_index_stop": 22476.81, "previous_rule_floor": 166.3, "reason": "X3_PEAK_WICK", "trigger_minute": "10:38"}
+RULE_EXIT_BACKTEST 2026-11-03 09:48 CE CORE rule=X4_FAILED_RECOVERY old_exit=14:24 new_exit=14:17 old_pnl=+45.25 new_pnl=+58.00 delta=+12.75 old_mfe=114.65 new_mfe=114.65 evidence={"lock_points": 60.0, "mfe": 114.65, "new_index_stop": 23691.6, "previous_rule_floor": null, "reason": "X4_FAILED_RECOVERY", "trigger_minute": "13:53"}
+RULE_EXIT_BACKTEST 2026-11-09 09:31 PE CORE rule=X2_HARD_STOP old_exit=10:49 new_exit=10:52 old_pnl=+56.20 new_pnl=+48.00 delta=-8.20 old_mfe=111.25 new_mfe=111.25 evidence={"baseline_exit": "10:49", "baseline_net": 56.2, "continuation_confirmed": true, "extension_minutes": 3, "reason": "X2_HARD_STOP", "trigger_minute": "10:49"}
+RULE_EXIT_BACKTEST 2026-11-16 10:21 PE SMC_NEW_FVG rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=11:01 new_exit=10:52 old_pnl=+48.00 new_pnl=+77.75 delta=+29.75 old_mfe=100.10 new_mfe=100.10 evidence={"lock_points": 80.0, "mfe": 100.1, "new_index_stop": 25210.35, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "10:51"}
+RULE_EXIT_BACKTEST 2026-11-17 09:51 CE CORE rule=X6_HGB_PROFIT_LOCK old_exit=13:05 new_exit=13:04 old_pnl=+39.35 new_pnl=+58.00 delta=+18.65 old_mfe=131.25 new_mfe=131.25 evidence={"lock_points": 60.0, "mfe": 116.15, "new_index_stop": 25430.1, "previous_rule_floor": null, "reason": "X6_HGB_PROFIT_LOCK", "trigger_minute": "11:56"}
+RULE_EXIT_BACKTEST 2026-11-25 12:40 PE CORE rule=R4_OPEN_CLOSE_LEVEL_REJECTION old_exit=13:31 new_exit=13:28 old_pnl=+41.75 new_pnl=+90.89 delta=+49.14 old_mfe=151.85 new_mfe=151.85 evidence={"lock_points": 92.89, "mfe": 132.7, "new_index_stop": 25693.11, "previous_rule_floor": null, "reason": "R4_OPEN_CLOSE_LEVEL_REJECTION", "trigger_minute": "13:12"}
+RULE_EXIT_BACKTEST 2026-12-02 09:31 PE CORE rule=X2_NO_CONTINUATION old_exit=10:55 new_exit=11:03 old_pnl=+77.20 new_pnl=+66.80 delta=-10.40 old_mfe=110.20 new_mfe=110.20 evidence={"baseline_exit": "10:55", "baseline_net": 77.19999999999709, "continuation_confirmed": false, "extension_minutes": 8, "reason": "X2_NO_CONTINUATION", "trigger_minute": "10:55"}
+RULE_EXIT_BACKTEST 2026-12-22 09:25 PE CORE rule=X1_STRUCTURAL_180 old_exit=13:21 new_exit=13:18 old_pnl=+154.95 new_pnl=+170.81 delta=+15.86 old_mfe=230.25 new_mfe=230.25 evidence={"lock_points": 172.81, "mfe": 230.25, "new_index_stop": 25305.28, "previous_rule_floor": 172.6, "reason": "X1_STRUCTURAL_180", "trigger_minute": "13:17"}
+R1-R4 + X1-X6 | ON | fixed original reservations | improved: 56 reduced: 13 new losses: 0 PnL delta: 1355.02
+R3 PREMIUM COVERAGE | eligible_primary=329 any_valid_paired_minutes=275 no_valid_pairs=54 (coverage alone is not a divergence signal)
+RULE_STATS R1 exits=8 old_W/L/flat=8/0/0 new_W/L/flat=8/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=3 wins_reduced=2 improved=3 reduced=2 net_delta=+92.54
+RULE_STATS R2 exits=6 old_W/L/flat=6/0/0 new_W/L/flat=6/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=6 wins_reduced=0 improved=6 reduced=0 net_delta=+153.75
+RULE_STATS R3 exits=14 old_W/L/flat=14/0/0 new_W/L/flat=14/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=12 wins_reduced=2 improved=12 reduced=2 net_delta=+111.69
+RULE_STATS R4 exits=13 old_W/L/flat=13/0/0 new_W/L/flat=13/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=10 wins_reduced=3 improved=10 reduced=3 net_delta=+157.28
+RULE_STATS X1 exits=8 old_W/L/flat=8/0/0 new_W/L/flat=8/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=8 wins_reduced=0 improved=8 reduced=0 net_delta=+215.63
+RULE_STATS X2 exits=10 old_W/L/flat=10/0/0 new_W/L/flat=10/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=5 wins_reduced=5 improved=5 reduced=5 net_delta=+396.77
+RULE_STATS X3 exits=4 old_W/L/flat=4/0/0 new_W/L/flat=4/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=3 wins_reduced=1 improved=3 reduced=1 net_delta=+100.16
+RULE_STATS X4 exits=3 old_W/L/flat=3/0/0 new_W/L/flat=3/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=3 wins_reduced=0 improved=3 reduced=0 net_delta=+36.75
+RULE_STATS X5 exits=1 old_W/L/flat=1/0/0 new_W/L/flat=1/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=1 wins_reduced=0 improved=1 reduced=0 net_delta=+25.55
+RULE_STATS X6 exits=5 old_W/L/flat=5/0/0 new_W/L/flat=5/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=5 wins_reduced=0 improved=5 reduced=0 net_delta=+64.90
 
 MONTHLY
          entries  wins  losses     net     mfe    mae  avg_mae
 period
 2023-01       24    18       6 1063.40 1836.65 220.20     9.18
-2023-02       29    20       9 1088.89 1658.00 251.10     8.66
-2023-03       30    20      10 1137.50 1795.05 335.30    11.18
+2023-02       29    20       9 1365.39 1893.05 251.10     8.66
+2023-03       30    20      10 1163.55 1795.05 335.30    11.18
 2023-04       16    11       5  345.57  652.55 167.03    10.44
 2023-05       24    15       9  563.96 1146.60 287.50    11.98
 2023-06       18    10       8  340.07  625.20 223.53    12.42
-2023-07       21    12       9  517.00 1062.30 211.80    10.09
-2023-08       30    20      10  674.85 1587.20 253.80     8.46
-2023-09       24    20       4  800.17 1385.70 165.43     6.89
+2023-07       21    12       9  410.75  947.05 211.80    10.09
+2023-08       30    20      10  678.21 1500.70 253.80     8.46
+2023-09       24    20       4  835.02 1385.70 165.43     6.89
 2023-10       27    19       8  604.95 1129.95 266.45     9.87
 2023-11       18    12       6  333.20  688.10 166.80     9.27
 2023-12       26    16      10  558.36 1087.10 299.39    11.52
 2024-01       37    25      12 1339.03 2401.25 422.92    11.43
-2024-02       35    23      12  953.95 1918.20 501.00    14.31
-2024-03       25    14      11  792.31 1838.20 301.59    12.06
-2024-04       22    16       6  972.25 1453.90 222.50    10.11
-2024-05       30    21       9 1031.10 1992.00 303.20    10.11
+2024-02       35    23      12  993.50 1918.20 501.00    14.31
+2024-03       25    14      11  873.78 1838.20 301.59    12.06
+2024-04       22    16       6 1048.95 1519.50 222.50    10.11
+2024-05       30    21       9 1080.87 1983.90 303.20    10.11
 2024-06       22    19       3  983.91 1579.85 233.95    10.63
 2024-07       22    17       5  716.30 1234.00 230.70    10.49
-2024-08       29    20       9  502.15 1329.65 301.35    10.39
-2024-09       33    17      16  436.02 1178.05 431.35    13.07
-2024-10       43    26      17 1508.49 2961.60 668.46    15.55
-2024-11       26    15      11  911.80 1827.70 446.35    17.17
-2024-12       32    25       7 1097.01 1996.55 341.74    10.68
-2025-01       38    21      17  715.10 2132.85 587.25    15.45
-2025-02       23    17       6  720.86 1640.00 289.75    12.60
-2025-03       36    22      14  688.41 1867.30 453.04    12.58
-2025-04       20    13       7  592.71 1364.20 320.20    16.01
-2025-05       34    24      10 1089.13 2322.05 403.84    11.88
-2025-06       33    18      15  775.90 1913.45 454.30    13.77
-2025-07       25    13      12  472.54 1277.70 335.61    13.42
-2025-08       33    18      15  628.31 1489.10 372.86    11.30
-2025-09       37    19      18  471.05 1425.95 455.23    12.30
-2025-10       29    19      10  850.95 1839.70 343.35    11.84
-2025-11       24    16       8  760.95 1416.20 298.75    12.45
-2025-12       36    18      18  449.95 1394.40 448.30    12.45
-2026-01       33    20      13  721.75 1790.95 428.30    12.98
+2024-08       29    20       9  561.79 1329.65 301.35    10.39
+2024-09       33    17      16  479.42 1178.05 431.35    13.07
+2024-10       43    26      17 1559.69 2961.60 668.46    15.55
+2024-11       26    15      11  922.67 1815.55 446.35    17.17
+2024-12       32    25       7 1107.16 1996.55 341.74    10.68
+2025-01       38    21      17  745.70 2132.85 587.25    15.45
+2025-02       23    17       6  754.30 1640.00 289.75    12.60
+2025-03       36    22      14  638.26 1818.40 453.04    12.58
+2025-04       20    13       7  637.46 1364.20 320.20    16.01
+2025-05       34    24      10 1177.89 2348.50 403.84    11.88
+2025-06       33    18      15  782.35 1937.35 454.30    13.77
+2025-07       25    13      12  511.16 1277.70 335.61    13.42
+2025-08       33    18      15  640.51 1489.10 372.86    11.30
+2025-09       37    19      18  495.36 1425.95 455.23    12.30
+2025-10       29    19      10  922.02 1839.70 343.35    11.84
+2025-11       24    16       8  765.95 1393.10 298.75    12.45
+2025-12       36    18      18  452.55 1394.40 448.30    12.45
+2026-01       33    20      13  724.65 1790.95 428.30    12.98
 2026-02       39    13      26  103.96 1483.55 587.07    15.05
-2026-03       31    19      12 1245.08 2502.30 574.69    18.54
-2026-04       39    20      19  694.24 2304.40 534.31    13.70
-2026-05       32    20      12 1069.67 2231.55 447.54    13.99
-2026-06       25    16       9  661.50 1425.60 368.60    14.74
-2026-07       31    18      13  795.82 1958.65 339.95    10.97
+2026-03       31    19      12 1292.89 2502.30 574.69    18.54
+2026-04       39    20      19  710.04 2304.40 534.31    13.70
+2026-05       32    20      12 1177.80 2250.45 447.54    13.99
+2026-06       25    16       9  613.40 1400.80 368.60    14.74
+2026-07       31    18      13  843.70 1958.65 339.95    10.97
 2026-08       19    13       6  440.08  979.35 203.65    10.72
-2026-09       31    22       9  991.80 1837.00 289.55     9.34
-2026-10       37    24      13 1717.09 3231.45 474.45    12.82
-2026-11       39    26      13 1151.00 2589.90 505.37    12.96
-2026-12       34    20      14 1161.80 2635.45 579.90    17.06
+2026-09       31    22       9 1002.55 1837.00 289.55     9.34
+2026-10       37    24      13 1814.49 3231.45 474.45    12.82
+2026-11       39    26      13 1253.09 2589.90 505.37    12.96
+2026-12       35    21      14 1505.56 2994.95 590.50    16.87
 DISABLED ENTRY TYPES | INTERNAL_BOS_CONTINUATION, open_price_pullback_1, open_price_pullback_2
 
 YEARLY
         entries  wins  losses      net      mfe     mae  avg_mae
 period
-2023        287   193      94  8027.92 14654.40 2848.32     9.92
-2024        356   238     118 11244.33 21710.94 4405.11    12.37
-2025        368   218     150  8215.86 20082.90 4762.48    12.94
-2026        390   231     159 10753.79 24970.15 5333.38    13.68
+2023        287   193      94  8262.43 14687.70 2848.32     9.92
+2024        356   238     118 11667.07 21756.29 4405.11    12.37
+2025        368   218     150  8523.51 20061.25 4762.48    12.94
+2026        391   232     159 11482.21 25323.75 5343.98    13.67
 
 SETUP
                                      entries  wins  losses      net
 setup
 CISD_RECLAIM                               7     4       3   106.10
-CORE                                     577   330     247 16606.61
-FAILED_PULLBACK_CONTINUATION               8     3       5   105.15
+CORE                                     578   331     247 18211.68
+FAILED_PULLBACK_CONTINUATION               8     3       5   113.25
 HTF_OB_SWEEP_PULLBACK                      1     1       0    35.70
 ICT_IDLE                                 410   322      88 11576.65
 ICT_OTE                                    2     2       0    66.70
 ICT_RECOVERY                               3     3       0   113.05
 ICT_SECOND_ENTRY_AFTER_WIN                35    25      10   967.55
 IFVG_RETEST                                1     1       0   133.05
-REVERSAL_PULLBACK_RELEASE                128    65      63  2585.02
+REVERSAL_PULLBACK_RELEASE                128    65      63  2682.11
 Re-entry + new selective protection       16    15       1   662.30
-SMC_NEW_DOUBLE                            63    28      35  1477.74
-SMC_NEW_EARLY_IFVG                         3     2       1   171.75
-SMC_NEW_FVG                               49    26      23  1144.20
-SMC_NEW_RANGE                             43    22      21  1216.50
-STRUCTURE_REVERSAL                        11     5       6   171.25
+SMC_NEW_DOUBLE                            63    28      35  1422.69
+SMC_NEW_EARLY_IFVG                         3     2       1   220.44
+SMC_NEW_FVG                               49    26      23  1200.40
+SMC_NEW_RANGE                             43    22      21  1211.13
+STRUCTURE_REVERSAL                        11     5       6   123.15
 SWEEP_MSS_FVG                             32    18      14   572.20
-SWEEP_MSS_OB                              12     8       4   530.38
+SWEEP_MSS_OB                              12     8       4   517.08
 
 ACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)
 Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        RiskPts Exit  ExitPx    Reason               PnL      MFE     MAE
@@ -192,7 +278,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-01-31 ICT_IDLE       CE   1  14:19 14:19  14:20     17612.10  17582.10   30.00 14:57  17672.10 TARGET                  58.00   60.00    8.90
 2023-02-01 ICT_IDLE       CE   1  09:48 09:48  09:49     17759.25  17729.25   30.00 10:49  17819.25 TARGET                  58.00   60.00    8.05
 2023-02-01 ICT_SECOND_EN~ CE   1  12:15 12:15  12:16     17760.30  17730.30   30.00 12:22  17820.30 TARGET                  58.00   60.00    1.60
-2023-02-01 CORE           PE   1  13:30 13:34  13:36     17774.50  17822.05   47.55 14:03  17713.45 RAPID_REVERSAL_90       59.05  127.40    0.00
+2023-02-01 CORE           PE   1  13:30 13:34  13:36     17774.50  17822.05   47.55 14:48  17436.95 X2_CAP_OR_RESERVATI~   335.55  362.45    0.00
 2023-02-03 CORE           PE   1  09:19 09:21  09:22     17683.20  17712.10   28.90 10:50  17635.35 RAPID_REVERSAL_90       45.85   98.85   11.05
 2023-02-03 ICT_IDLE       CE   1  12:34 12:34  12:35     17675.65  17645.65   30.00 13:40  17735.65 TARGET                  58.00   60.00    2.80
 2023-02-03 CORE           CE   1  14:19 14:21  14:22     17777.15  17753.40   23.75 15:10  17851.10 EOD                     71.95   92.70    4.90
@@ -238,7 +324,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-03-21 CORE           CE   1  14:18 14:19  14:20     17106.75  17100.60    6.15 14:26  17100.60 SL                      -8.15    6.75    2.70
 2023-03-22 REV_PB_RELEASE CE   1  09:48 09:49  09:50     17172.65  17158.25   14.40 09:52  17158.25 SL                     -16.40    1.10   10.85
 2023-03-22 ICT_IDLE       CE   1  09:53 09:53  09:54     17161.75  17131.75   30.00 10:38  17131.75 SL                     -32.00   18.55   30.00
-2023-03-23 CORE           CE   1  09:43 09:45  09:47     17105.25  17074.50   30.75 14:03  17149.20 TRAIL                   41.95   99.80    3.35
+2023-03-23 CORE           CE   1  09:43 09:45  09:47     17105.25  17074.50   30.75 13:10  17175.25 R4_KEY_LEVEL_RECOVE~    68.00   99.80    3.35
 2023-03-23 SMC_NEW_FVG    PE   1  14:27 14:28  14:29     17110.30  17119.20    8.90 15:10  17073.55 EOD                     34.75   52.90    7.20
 2023-03-24 ICT_IDLE       CE   1  10:27 10:27  10:28     17033.00  17003.00   30.00 12:20  17093.00 TARGET                  58.00   60.00   22.20
 2023-03-24 CORE           PE   1  13:27 13:34  13:36     17052.95  17078.45   25.50 15:10  16970.10 EOD                     80.85  101.95    1.25
@@ -325,7 +411,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-07-24 SMC_NEW_FVG    PE   1  11:37 11:38  11:39     19741.65  19751.55    9.90 12:45  19736.65 TRAIL                    3.00   70.70    4.15
 2023-07-25 ICT_IDLE       CE   1  13:25 13:25  13:26     19632.30  19602.30   30.00 14:23  19692.30 TARGET                  58.00   60.00   15.65
 2023-07-27 CORE           PE   1  09:22 09:23  09:24     19851.05  19862.20   11.15 09:38  19862.20 SL                     -13.15   11.40    7.20
-2023-07-27 SMC_NEW_DOUBLE PE   1  09:56 09:58  09:59     19815.70  19831.95   16.25 15:10  19649.45 EOD                    164.25  211.85    7.60
+2023-07-27 SMC_NEW_DOUBLE PE   1  09:56 09:58  09:59     19815.70  19831.95   16.25 12:00  19755.70 R3_PREMIUM_DIVERGEN~    58.00   96.60    7.60
 2023-07-28 CORE           PE   1  09:17 09:20  09:23     19606.05  19640.15   34.10 09:37  19640.15 SL                     -36.10    6.60   34.10
 2023-07-31 REV_PB_RELEASE CE   1  09:30 09:31  09:32     19634.90  19620.25   14.65 15:10  19746.55 EOD                    109.65  129.80    0.25
 2023-08-01 CORE           CE   1  09:28 09:30  09:31     19778.55  19763.15   15.40 09:40  19763.15 SL                     -17.40    2.10    8.45
@@ -333,9 +419,9 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-08-01 CORE           PE   1  10:20 10:21  10:22     19772.15  19780.80    8.65 13:35  19762.15 V3_PROFIT_LOCK           8.00   67.30    0.55
 2023-08-01 CORE           CE   3  13:44 13:47  13:48     19755.00  19744.55   10.45 13:57  19744.55 SL                     -12.45    9.60    9.05
 2023-08-02 ICT_IDLE       PE   1  10:10 10:10  10:11     19625.60  19655.60   30.00 10:26  19596.25 BASE_PRIORITY           27.35   29.20    1.90
-2023-08-02 SMC_NEW_RANGE  PE   1  10:21 10:25  10:26     19596.25  19604.70    8.45 15:10  19510.90 EOD                     83.35  171.55    8.20
+2023-08-02 SMC_NEW_RANGE  PE   1  10:21 10:25  10:26     19596.25  19604.70    8.45 13:08  19526.25 R4_KEY_LEVEL_RECOVE~    68.00   85.05    8.20
 2023-08-03 ICT_IDLE       CE   1  10:08 10:08  10:09     19483.65  19453.65   30.00 12:15  19453.65 SL                     -32.00   32.15   30.00
-2023-08-03 CORE           PE   1  12:19 12:20  12:23     19437.35  19455.40   18.05 15:10  19369.05 EOD                     66.30  139.50    1.05
+2023-08-03 CORE           PE   1  12:19 12:20  12:23     19437.35  19455.40   18.05 14:40  19350.34 R3_PREMIUM_DIVERGEN~    85.01  139.50    1.05
 2023-08-04 REV_PB_RELEASE CE   1  11:17 11:18  11:19     19484.30  19473.45   10.85 12:39  19495.25 MAJOR_MSS                8.95   54.15    0.30
 2023-08-04 CORE           PE   2  13:51 13:52  13:53     19479.10  19491.60   12.50 14:04  19469.35 V3_PROFIT_LOCK           7.75   28.40   10.45
 2023-08-07 CORE           PE   1  09:28 09:30  09:31     19535.55  19562.35   26.80 09:39  19562.35 SL                     -28.80   10.00   17.80
@@ -373,7 +459,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-09-15 ICT_IDLE       CE   1  09:47 09:47  09:48     20147.80  20117.80   30.00 15:00  20207.80 TARGET                  58.00   60.00   17.80
 2023-09-20 SMC_NEW_FVG    PE   1  10:04 10:07  10:08     19971.75  19980.10    8.35 10:32  19966.75 P51_RECOVERY_LOCK        3.00   18.70    5.90
 2023-09-21 ICT_IDLE       PE   1  09:55 09:55  09:56     19787.15  19817.15   30.00 12:09  19727.15 TARGET                  58.00   60.00    3.15
-2023-09-22 CORE           PE   1  09:25 09:26  09:27     19773.75  19790.30   16.55 10:34  19723.75 TRAIL                   48.00  108.30    0.45
+2023-09-22 CORE           PE   1  09:25 09:26  09:27     19773.75  19790.30   16.55 10:26  19703.75 R4_KEY_LEVEL_RECOVE~    68.00  108.30    0.45
 2023-09-22 SMC_NEW_FVG    PE   1  11:43 11:44  11:45     19744.60  19750.50    5.90 11:50  19750.50 SL                      -7.90    4.60    2.80
 2023-09-22 REV_PB_RELEASE PE   1  13:22 13:24  13:25     19757.25  19768.45   11.20 15:10  19677.25 EOD                     78.00   95.75    9.05
 2023-09-25 CORE           CE   1  12:37 12:38  12:42     19713.15  19697.00   16.15 13:48  19697.00 SL                     -18.15   20.75   16.15
@@ -381,7 +467,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-09-27 CORE           CE   1  12:05 12:07  12:08     19652.25  19643.30    8.95 15:10  19718.30 EOD                     64.05   78.20    5.85
 2023-09-28 CORE           PE   1  10:27 10:42  10:45     19689.00  19710.15   21.15 15:10  19506.95 EOD                    180.05  184.25   17.55
 2023-09-29 SMC_NEW_FVG    CE   1  10:00 10:01  10:02     19590.15  19580.00   10.15 10:09  19595.15 STRUCTURAL_MIN_PROF~     3.00   17.60    1.10
-2023-09-29 CORE           CE   1  11:29 11:31  11:33     19628.00  19612.65   15.35 15:01  19673.15 TRAIL                   43.15   97.95    0.00
+2023-09-29 CORE           CE   1  11:29 11:31  11:33     19628.00  19612.65   15.35 14:50  19688.00 R3_PREMIUM_DIVERGEN~    58.00   97.95    0.00
 2023-10-03 CORE           CE   1  10:09 10:11  10:12     19496.40  19482.45   13.95 10:44  19506.40 V3_PROFIT_LOCK           8.00   33.20    9.80
 2023-10-04 ICT_IDLE       CE   1  11:55 11:55  11:56     19362.20  19332.20   30.00 14:45  19422.20 TARGET                  58.00   60.00   27.65
 2023-10-05 ICT_IDLE       PE   1  09:45 09:45  09:46     19540.05  19570.05   30.00 10:55  19557.95 SL                     -19.90   52.10   17.90
@@ -445,7 +531,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2023-12-19 ICT_IDLE       PE   1  10:13 10:13  10:14     21355.00  21385.00   30.00 10:34  21385.00 SL                     -32.00    5.50   30.00
 2023-12-20 ICT_IDLE       CE   1  10:37 10:37  10:38     21552.25  21522.25   30.00 11:23  21551.05 BASE_PRIORITY           -3.20   28.55    3.10
 2023-12-20 STRUCT_REV     PE   1  11:21 11:22  11:23     21551.05  21559.50    8.45 12:50  21532.15 MAJOR_MSS               16.90   59.40    3.10
-2023-12-20 CORE           PE   1  13:12 13:13  13:17     21464.75  21486.30   21.55 13:40  21396.70 RAPID_REVERSAL_30       66.05  162.45    8.35
+2023-12-20 CORE           PE   1  13:12 13:13  13:17     21464.75  21486.30   21.55 13:40  21396.70 R1_FAST_RANGE_EXHAU~    66.05  162.45    8.35
 2023-12-21 CORE           CE   1  09:42 09:45  09:47     21088.10  21063.50   24.60 09:48  21063.50 SL                     -26.60    0.00   24.60
 2023-12-21 ICT_IDLE       CE   1  09:58 09:58  09:59     21057.90  21027.90   30.00 10:09  21117.90 TARGET                  58.00   60.00    0.55
 2023-12-21 ICT_SECOND_EN~ CE   1  12:47 12:47  12:48     21242.30  21212.30   30.00 13:38  21212.30 SL                     -32.00   27.05   30.00
@@ -480,7 +566,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-01-20 ICT_IDLE       CE   1  09:49 09:49  09:50     21645.45  21615.45   30.00 09:59  21651.05 BASE_PRIORITY            3.60   21.65    3.90
 2024-01-20 CORE           PE   1  09:57 09:58  09:59     21651.05  21667.10   16.05 10:14  21639.25 RAPID_REVERSAL_30        9.80   46.50    0.15
 2024-01-23 CORE           PE   1  09:20 09:24  09:26     21710.20  21738.95   28.75 15:10  21243.65 EOD                    464.55  517.20   21.30
-2024-01-24 CORE           CE   1  09:25 09:29  09:31     21244.50  21215.05   29.45 10:04  21329.50 RAPID_REVERSAL_90       83.00  153.95    7.60
+2024-01-24 CORE           CE   1  09:25 09:29  09:31     21244.50  21215.05   29.45 10:04  21329.50 R1_FAST_RANGE_EXHAU~    83.00  153.95    7.60
 2024-01-24 SWEEP_MSS_FVG  PE   1  12:26 12:27  12:28     21225.90  21248.55   22.65 12:29  21248.55 SL                     -24.65    7.40    3.50
 2024-01-24 ICT_IDLE       CE   1  12:34 12:34  12:35     21229.60  21199.60   30.00 12:56  21270.60 BASE_PRIORITY           39.00   51.65   15.95
 2024-01-24 SMC_NEW_DOUBLE CE   1  12:54 12:55  12:56     21270.60  21258.60   12.00 15:10  21438.55 EOD                    165.95  188.50    2.65
@@ -497,7 +583,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-02-05 REV_PB_RELEASE CE   1  11:36 11:37  11:38     21931.10  21918.65   12.45 11:44  21918.65 SL                     -14.45   12.25    2.65
 2024-02-05 ICT_IDLE       PE   1  14:15 14:15  14:16     21905.55  21935.55   30.00 14:35  21845.55 TARGET                  58.00   60.00   10.20
 2024-02-06 ICT_IDLE       PE   1  09:45 09:45  09:46     21847.35  21877.35   30.00 10:30  21787.35 TARGET                  58.00   60.00   29.50
-2024-02-07 CORE           PE   1  09:24 09:26  09:29     21989.10  22021.20   32.10 13:41  21943.10 TRAIL                   44.00  128.25   31.95
+2024-02-07 CORE           PE   1  09:24 09:26  09:29     21989.10  22021.20   32.10 13:40  21929.10 X4_FAILED_RECOVERY      58.00  128.25   31.95
 2024-02-08 ICT_IDLE       PE   1  09:59 09:59  10:00     21964.75  21994.75   30.00 10:05  21994.75 SL                     -32.00   12.55   30.00
 2024-02-12 ICT_IDLE       PE   1  11:23 11:23  11:24     21712.20  21742.20   30.00 12:04  21652.20 TARGET                  58.00   60.00   16.05
 2024-02-12 ICT_SECOND_EN~ PE   1  13:08 13:08  13:09     21601.70  21631.70   30.00 13:32  21631.70 SL                     -32.00    9.85   30.00
@@ -522,7 +608,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-02-28 SMC_NEW_DOUBLE PE   1  13:04 13:06  13:07     21980.55  21988.90    8.35 13:18  21966.15 RAPID_REVERSAL_30       12.40   40.85    0.00
 2024-02-28 ICT_IDLE       PE   1  13:33 13:33  13:34     22028.70  22058.70   30.00 14:43  21968.70 TARGET                  58.00   60.00   21.55
 2024-02-29 CORE           CE   1  09:30 09:32  09:35     21985.05  21943.60   41.45 09:39  21943.55 SL                     -43.50    1.00   41.50
-2024-02-29 REV_PB_RELEASE PE   1  10:03 10:06  10:07     21984.55  22002.50   17.95 11:10  21934.55 SELECTIVE_PROFIT_LO~    48.00  123.20    9.15
+2024-02-29 REV_PB_RELEASE PE   1  10:03 10:06  10:07     21984.55  22002.50   17.95 10:24  21909.00 X5_OPENING_RANGE_SW~    73.55  123.20    9.15
 2024-02-29 SMC_NEW_DOUBLE CE   1  11:13 11:15  11:16     21981.45  21967.60   13.85 11:16  21967.60 SL                     -15.85    0.00    0.00
 2024-02-29 SWEEP_MSS_OB   CE   1  12:01 12:02  12:03     21961.90  21949.85   12.05 12:09  21949.85 SL                     -14.05   14.85    4.00
 2024-03-01 CORE           CE   1  09:36 09:39  09:42     22141.50  22126.30   15.20 15:10  22348.80 EOD                    205.30  211.45    1.25
@@ -535,8 +621,8 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-03-06 ICT_IDLE       PE   1  14:00 14:00  14:01     22377.00  22407.00   30.00 14:12  22407.00 SL                     -32.00    4.50   30.00
 2024-03-07 ICT_IDLE       CE   1  11:50 11:50  11:51     22481.40  22451.40   30.00 15:10  22503.50 EOD                     20.10   42.60    8.80
 2024-03-12 ICT_IDLE       PE   1  13:21 13:21  13:22     22378.80  22408.80   30.00 14:32  22318.80 TARGET                  58.00   60.00   23.30
-2024-03-13 CORE           PE   1  09:28 09:29  09:31     22345.10  22365.80   20.70 15:02  22037.30 ADDITIONAL_PEAK_PRO~   305.80  439.35    8.65
-2024-03-14 SMC_NEW_RANGE  CE   1  10:37 10:39  10:40     22062.10  22049.25   12.85 13:39  22112.10 TRAIL                   48.00  142.05    4.10
+2024-03-13 CORE           PE   1  09:28 09:29  09:31     22345.10  22365.80   20.70 15:01  22004.98 X1_STRUCTURAL_180      338.12  439.35    8.65
+2024-03-14 SMC_NEW_RANGE  CE   1  10:37 10:39  10:40     22062.10  22049.25   12.85 12:49  22132.10 R4_KEY_LEVEL_RECOVE~    68.00  142.05    4.10
 2024-03-14 CORE           PE   2  13:45 13:46  13:48     22094.25  22126.30   32.05 13:49  22126.30 SL                     -34.05    0.00   32.05
 2024-03-15 CORE           CE   1  09:20 09:22  09:23     22104.55  22073.30   31.25 09:34  22073.30 SL                     -33.25   16.00   19.65
 2024-03-15 CORE           PE   1  09:51 09:54  09:58     21998.00  22018.65   20.65 10:02  22007.89 P51_CORE_FAILURE       -11.89   15.05    9.89
@@ -549,13 +635,13 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-03-22 SMC_NEW_RANGE  CE   1  10:08 10:09  10:10     22009.05  21987.70   21.35 15:10  22097.00 EOD                     85.95  169.95   17.70
 2024-03-26 ICT_IDLE       CE   1  09:46 09:46  09:47     22012.70  21982.70   30.00 14:48  22002.55 SL                     -12.15   59.85   11.15
 2024-03-27 CISD_RECLAIM   CE   1  12:39 12:40  12:41     22163.75  22160.45    3.30 12:44  22160.45 SL                      -5.30    4.55    2.35
-2024-03-28 CORE           CE   2  09:40 09:42  09:45     22258.70  22220.65   38.05 14:58  22431.75 ADDITIONAL_PEAK_PRO~   171.05  254.50    6.65
+2024-03-28 CORE           CE   2  09:40 09:42  09:45     22258.70  22220.65   38.05 14:55  22460.90 X1_STRUCTURAL_180      200.20  254.50    6.65
 2024-04-01 ICT_IDLE       PE   1  10:00 10:00  10:01     22520.50  22550.50   30.00 11:05  22460.50 TARGET                  58.00   60.00    0.80
 2024-04-01 CORE           PE   1  12:50 12:51  12:53     22453.85  22467.75   13.90 13:30  22467.75 SL                     -15.90   26.00   13.90
 2024-04-02 SMC_NEW_RANGE  PE   1  13:11 13:14  13:15     22409.65  22415.20    5.55 13:28  22415.20 SL                      -7.55   16.60    4.85
 2024-04-03 SMC_NEW_FVG    CE   1  10:01 10:03  10:04     22413.30  22406.45    6.85 10:47  22437.60 MAJOR_MSS               22.30   52.75    0.00
 2024-04-03 ICT_IDLE       PE   1  12:47 12:47  12:48     22508.85  22538.85   30.00 14:38  22448.85 TARGET                  58.00   60.00   12.05
-2024-04-04 CORE           PE   1  09:25 09:29  09:32     22492.80  22544.20   51.40 10:21  22436.95 RAPID_REVERSAL_90       53.85  119.75   28.35
+2024-04-04 CORE           PE   1  09:25 09:29  09:32     22492.80  22544.20   51.40 11:06  22360.25 X2_CAP_OR_RESERVATI~   130.55  185.35   28.35
 2024-04-04 ICT_IDLE       CE   1  11:07 11:07  11:08     22356.85  22326.85   30.00 11:14  22416.85 TARGET                  58.00   60.00    1.80
 2024-04-10 SMC_NEW_DOUBLE CE   1  13:19 13:22  13:23     22725.70  22717.00    8.70 13:51  22717.00 SL                     -10.70   19.05    8.20
 2024-04-12 SMC_NEW_DOUBLE PE   1  12:34 12:35  12:36     22618.95  22629.85   10.90 15:10  22526.25 EOD                     90.70  100.80    0.70
@@ -573,13 +659,13 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-04-29 CORE           CE   1  10:10 10:16  10:18     22496.85  22475.35   21.50 15:10  22649.00 EOD                    150.15  154.55    0.00
 2024-04-30 CORE           CE   1  09:33 09:35  09:36     22698.60  22685.75   12.85 10:08  22708.60 V3_PROFIT_LOCK           8.00   56.25    5.30
 2024-05-02 ICT_IDLE       PE   1  11:33 11:33  11:34     22698.85  22728.85   30.00 15:06  22638.85 TARGET                  58.00   60.00   11.65
-2024-05-03 CORE           PE   1  09:53 09:57  09:58     22758.15  22775.35   17.20 15:10  22468.80 EOD                    287.35  410.10   15.65
+2024-05-03 CORE           PE   1  09:53 09:57  09:58     22758.15  22775.35   17.20 14:42  22448.58 X1_STRUCTURAL_180      307.57  410.10   15.65
 2024-05-07 SMC_NEW_RANGE  PE   1  10:10 10:11  10:12     22392.50  22407.55   15.05 15:10  22295.55 EOD                     94.95  160.45   11.60
 2024-05-08 CORE           CE   1  09:20 09:21  09:22     22235.35  22206.40   28.95 09:30  22233.50 RAPID_REVERSAL_30       -3.85   47.30    6.75
 2024-05-08 ICT_IDLE       CE   1  11:54 11:54  11:55     22292.70  22262.70   30.00 12:19  22333.90 BASE_PRIORITY           39.20   47.35    3.50
 2024-05-08 CORE           CE   3  12:16 12:18  12:20     22343.30  22323.35   19.95 12:27  22323.35 SL                     -21.95   15.75   19.95
 2024-05-09 ICT_IDLE       PE   1  09:45 09:45  09:46     22247.90  22277.90   30.00 09:57  22232.80 BASE_PRIORITY           13.10   22.75   12.35
-2024-05-09 FAILED_PULLBA~ PE   2  09:55 09:56  09:57     22232.80  22253.15   20.35 11:40  22167.80 SELECTIVE_PROFIT_LO~    63.00  110.75    4.35
+2024-05-09 FAILED_PULLBA~ PE   2  09:55 09:56  09:57     22232.80  22253.15   20.35 10:36  22154.70 R2_DOUBLE_MOMENTUM_~    76.10  102.65    4.35
 2024-05-10 ICT_IDLE       PE   1  12:11 12:11  12:12     22048.60  22078.60   30.00 13:01  21988.60 TARGET                  58.00   60.00    0.50
 2024-05-13 SMC_NEW_FVG    CE   1  11:17 11:18  11:19     21941.60  21932.25    9.35 11:22  21932.25 SL                     -11.35    7.80    6.70
 2024-05-13 CORE           CE   1  11:28 11:31  11:34     21963.50  21929.75   33.75 12:46  22010.25 RAPID_REVERSAL_80       44.75   77.50   16.30
@@ -594,7 +680,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-05-22 REV_PB_RELEASE CE   1  09:51 09:54  09:55     22520.20  22495.00   25.20 14:07  22570.20 SELECTIVE_PROFIT_LO~    48.00   87.95    0.90
 2024-05-24 CORE           PE   1  09:34 09:36  09:37     22963.85  22992.55   28.70 09:41  22958.85 V3_PROFIT_LOCK           3.00   29.85    1.35
 2024-05-27 CORE           PE   1  09:25 09:26  09:28     22985.25  23013.05   27.80 11:41  23013.05 SL                     -29.80   53.25   27.80
-2024-05-27 SMC_NEW_FVG    CE   1  11:48 11:49  11:50     23023.70  23017.55    6.15 12:59  23067.25 TRAIL                   41.55   87.10    6.00
+2024-05-27 SMC_NEW_FVG    CE   1  11:48 11:49  11:50     23023.70  23017.55    6.15 12:55  23083.70 R3_PREMIUM_DIVERGEN~    58.00   87.10    6.00
 2024-05-29 ICT_IDLE       PE   1  09:57 09:57  09:58     22796.85  22826.85   30.00 10:22  22736.85 TARGET                  58.00   60.00   13.00
 2024-05-29 ICT_SECOND_EN~ PE   1  14:17 14:17  14:18     22757.70  22787.70   30.00 15:05  22697.70 TARGET                  58.00   60.00    1.15
 2024-05-30 ICT_IDLE       PE   1  09:45 09:45  09:46     22609.60  22639.60   30.00 11:22  22549.60 TARGET                  58.00   60.00    8.25
@@ -649,7 +735,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-08-01 ICT_IDLE       PE   1  10:53 10:53  10:54     25011.30  25041.30   30.00 11:50  24991.30 BASE_PRIORITY           18.00   20.65   29.90
 2024-08-02 CORE           PE   1  09:34 09:36  09:38     24802.80  24826.30   23.50 10:12  24775.15 TRAIL                   25.65   79.10   10.70
 2024-08-05 ICT_IDLE       PE   1  11:50 11:50  11:51     24028.05  24058.05   30.00 12:32  23968.05 TARGET                  58.00   60.00   28.75
-2024-08-06 SMC_NEW_EARLY~ PE   1  09:57 10:05  10:06     24323.75  24336.15   12.40 12:05  24247.15 CONFIRMED_MSS_EXIT      74.60  192.75    6.80
+2024-08-06 SMC_NEW_EARLY~ PE   1  09:57 10:05  10:06     24323.75  24336.15   12.40 10:51  24198.46 R1_FAST_RANGE_EXHAU~   123.29  192.75    6.80
 2024-08-06 SMC_NEW_DOUBLE PE   1  13:37 13:39  13:40     24083.50  24096.20   12.70 13:40  24096.20 SL                     -14.70    0.00    0.00
 2024-08-07 CORE           PE   1  10:04 10:05  10:08     24197.45  24225.75   28.30 10:25  24225.75 SL                     -30.30   12.55   28.30
 2024-08-08 ICT_IDLE       PE   1  09:49 09:49  09:50     24250.35  24280.35   30.00 10:06  24190.35 TARGET                  58.00   60.00    4.20
@@ -664,7 +750,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-08-14 CORE           PE   1  09:34 09:36  09:37     24104.20  24127.30   23.10 09:41  24127.30 SL                     -25.10    0.00   21.25
 2024-08-16 CORE           CE   3  13:37 13:40  13:44     24465.05  24443.55   21.50 14:41  24474.20 MIN_PROFIT_LOCK          7.15   53.15    2.50
 2024-08-19 ICT_IDLE       PE   1  11:31 11:31  11:32     24587.15  24617.15   30.00 15:10  24573.15 EOD                     12.00   43.30   17.95
-2024-08-20 CORE           CE   1  09:36 09:37  09:38     24647.20  24634.05   13.15 15:10  24696.25 EOD                     47.05   87.10    1.05
+2024-08-20 CORE           CE   1  09:36 09:37  09:38     24647.20  24634.05   13.15 10:44  24707.20 R3_PREMIUM_DIVERGEN~    58.00   87.10    1.05
 2024-08-21 REV_PB_RELEASE CE   1  11:50 11:51  11:52     24718.00  24706.95   11.05 12:13  24723.00 P51_RECOVERY_LOCK        3.00   15.80    5.80
 2024-08-23 ICT_IDLE       CE   1  10:04 10:04  10:05     24811.80  24781.80   30.00 10:47  24836.65 BASE_PRIORITY           22.85   24.90   14.80
 2024-08-23 STRUCT_REV     CE   1  10:45 10:46  10:47     24836.65  24824.15   12.50 11:53  24824.15 SL                     -14.50   17.10   10.90
@@ -679,7 +765,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-09-04 ICT_IDLE       CE   1  09:46 09:46  09:47     25097.70  25067.70   30.00 09:56  25133.05 BASE_PRIORITY           33.35   36.10    0.00
 2024-09-04 SMC_NEW_DOUBLE CE   1  09:51 09:55  09:56     25133.05  25125.05    8.00 10:00  25125.05 SL                     -10.00    4.15    6.55
 2024-09-05 ICT_IDLE       PE   1  09:47 09:47  09:48     25212.60  25242.60   30.00 10:38  25152.60 TARGET                  58.00   60.00   10.50
-2024-09-06 CORE           PE   1  09:48 09:50  09:53     24982.30  25021.10   38.80 10:29  24945.70 TRAIL                   34.60  102.85   29.30
+2024-09-06 CORE           PE   1  09:48 09:50  09:53     24982.30  25021.10   38.80 10:22  24902.30 R2_DOUBLE_MOMENTUM_~    78.00  102.85   29.30
 2024-09-06 ICT_IDLE       CE   1  11:57 11:57  11:58     24924.05  24894.05   30.00 12:14  24941.45 BASE_PRIORITY           15.40   18.05   10.80
 2024-09-09 ICT_IDLE       CE   1  10:11 10:11  10:12     24825.40  24795.40   30.00 10:43  24885.40 TARGET                  58.00   60.00    7.10
 2024-09-09 ICT_SECOND_EN~ PE   1  12:21 12:21  12:22     24850.75  24880.75   30.00 13:06  24880.75 SL                     -32.00   13.85   30.00
@@ -714,7 +800,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-10-04 ICT_IDLE       PE   1  09:58 09:58  09:59     25272.85  25302.85   30.00 10:11  25212.85 TARGET                  58.00   60.00   21.20
 2024-10-04 ICT_SECOND_EN~ CE   1  11:01 11:01  11:02     25326.20  25296.20   30.00 11:03  25296.20 SL                     -32.00    1.35   30.00
 2024-10-04 CORE           CE   1  11:54 11:55  11:58     25395.80  25359.00   36.80 12:18  25431.20 RAPID_REVERSAL_80       33.40   76.85    3.80
-2024-10-07 SMC_NEW_DOUBLE PE   1  10:42 10:43  10:44     24977.25  24992.30   15.05 11:16  24927.25 TRAIL                   48.00  178.60    8.65
+2024-10-07 SMC_NEW_DOUBLE PE   1  10:42 10:43  10:44     24977.25  24992.30   15.05 11:09  24876.05 R1_FAST_RANGE_EXHAU~    99.20  178.60    8.65
 2024-10-07 ICT_IDLE       CE   1  12:05 12:05  12:06     24886.75  24856.75   30.00 12:22  24946.75 TARGET                  58.00   60.00    0.00
 2024-10-08 CORE           PE   1  10:52 10:54  10:55     24890.30  24916.75   26.45 11:03  24916.75 SL                     -28.45    9.40   21.95
 2024-10-08 CORE           CE   1  11:16 11:23  11:25     24963.30  24934.80   28.50 11:57  24934.80 SL                     -30.50   26.55   28.50
@@ -771,7 +857,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-11-22 SMC_NEW_RANGE  CE   1  11:52 11:53  11:54     23579.85  23560.35   19.50 15:10  23934.70 EOD                    352.85  376.25    6.85
 2024-11-25 ICT_IDLE       PE   1  10:26 10:26  10:27     24310.75  24340.75   30.00 11:02  24340.75 SL                     -32.00    8.05   30.00
 2024-11-25 Re-entry + ne~ PE   1  11:56 11:56  11:57     24292.55  24322.55   30.00 12:53  24232.55 TARGET                  58.00   60.00   15.65
-2024-11-26 CORE           PE   1  09:38 09:39  09:40     24292.15  24308.10   15.95 14:00  24194.80 OSRE_CORE               95.35  166.75    0.00
+2024-11-26 CORE           PE   1  09:38 09:39  09:40     24292.15  24308.10   15.95 12:56  24183.93 R3_PREMIUM_DIVERGEN~   106.22  154.60    0.00
 2024-11-26 ICT_IDLE       CE   1  14:03 14:03  14:04     24181.30  24151.30   30.00 15:10  24193.90 EOD                     10.60   58.80   11.75
 2024-11-27 CORE           CE   1  09:48 09:50  09:51     24212.50  24186.05   26.45 10:03  24186.05 SL                     -28.45   13.60   23.75
 2024-11-29 CORE           CE   1  09:41 09:43  09:48     24026.60  23997.85   28.75 10:07  23997.85 SL                     -30.75   45.55   28.75
@@ -781,19 +867,19 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-12-02 ICT_IDLE       CE   1  11:57 11:57  11:58     24134.50  24104.50   30.00 13:58  24194.50 TARGET                  58.00   60.00    1.65
 2024-12-03 CORE           PE   1  09:25 09:26  09:27     24288.10  24310.30   22.20 09:30  24302.74 P51_CORE_FAILURE       -16.64    5.45   14.64
 2024-12-03 ICT_IDLE       CE   1  09:46 09:46  09:47     24305.90  24275.90   30.00 10:00  24337.95 BASE_PRIORITY           30.05   32.15    0.75
-2024-12-03 SMC_NEW_FVG    CE   1  09:58 09:59  10:00     24337.95  24320.30   17.65 12:25  24387.95 TRAIL                   48.00  107.85   10.75
+2024-12-03 SMC_NEW_FVG    CE   1  09:58 09:59  10:00     24337.95  24320.30   17.65 12:22  24397.95 R3_PREMIUM_DIVERGEN~    58.00  107.85   10.75
 2024-12-04 ICT_IDLE       PE   1  09:45 09:45  09:46     24552.50  24582.50   30.00 11:55  24492.50 TARGET                  58.00   60.00   20.70
 2024-12-04 ICT_SECOND_EN~ CE   1  13:05 13:05  13:06     24474.65  24444.65   30.00 13:59  24534.65 TARGET                  58.00   60.00   13.45
-2024-12-05 SMC_NEW_RANGE  PE   1  09:45 09:46  09:47     24454.55  24482.40   27.85 11:03  24362.40 RAPID_REVERSAL_90       90.15  159.00    0.20
+2024-12-05 SMC_NEW_RANGE  PE   1  09:45 09:46  09:47     24454.55  24482.40   27.85 11:02  24362.87 X3_PEAK_WICK            89.68  159.00    0.20
 2024-12-05 CORE           CE   1  12:22 12:31  12:32     24626.45  24602.65   23.80 12:36  24602.65 SL                     -25.80    0.55   19.10
 2024-12-05 ICT_IDLE       CE   1  12:47 12:47  12:48     24582.55  24552.55   30.00 13:15  24642.55 TARGET                  58.00   60.00   21.80
-2024-12-05 CORE           CE   3  14:09 14:11  14:12     24671.65  24646.60   25.05 14:40  24811.40 RAPID_REVERSAL_80      137.75  186.10    0.00
+2024-12-05 CORE           CE   3  14:09 14:11  14:12     24671.65  24646.60   25.05 14:40  24801.92 X2_HARD_STOP           128.27  186.10    0.00
 2024-12-06 CORE           PE   1  10:10 10:16  10:18     24630.10  24654.75   24.65 10:20  24654.75 SL                     -26.65    6.05   24.65
 2024-12-09 REV_PB_RELEASE CE   1  09:44 09:45  09:46     24657.05  24636.50   20.55 09:52  24636.50 SL                     -22.55   14.60   16.80
 2024-12-09 ICT_IDLE       CE   1  14:21 14:21  14:22     24607.55  24577.55   30.00 15:10  24625.85 EOD                     16.30   37.70   12.45
 2024-12-11 CORE           PE   1  09:44 09:45  09:46     24606.00  24619.00   13.00 09:51  24596.00 V3_PROFIT_LOCK           8.00   22.15    2.45
 2024-12-13 CORE           PE   1  09:36 09:37  09:38     24383.95  24408.90   24.95 10:51  24241.75 ADDITIONAL_PEAK_PRO~   140.20  203.15   23.30
-2024-12-17 SWEEP_MSS_OB   PE   1  09:33 09:34  09:35     24588.25  24613.15   24.90 10:43  24431.80 RAPID_REVERSAL_80      154.45  204.50    0.80
+2024-12-17 SWEEP_MSS_OB   PE   1  09:33 09:34  09:35     24588.25  24613.15   24.90 10:44  24445.10 X2_HARD_STOP           141.15  204.50    0.80
 2024-12-18 ICT_IDLE       CE   1  10:12 10:12  10:13     24239.25  24209.25   30.00 10:34  24299.25 TARGET                  58.00   60.00   12.40
 2024-12-19 ICT_IDLE       CE   1  10:13 10:13  10:14     23923.85  23893.85   30.00 11:38  23983.85 TARGET                  58.00   60.00    6.45
 2024-12-20 ICT_IDLE       PE   1  14:25 14:25  14:26     23717.90  23747.90   30.00 14:51  23657.90 TARGET                  58.00   60.00    5.55
@@ -802,7 +888,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2024-12-23 ICT_IDLE       CE   1  14:27 14:27  14:28     23723.85  23693.85   30.00 15:10  23747.05 EOD                     21.20   46.85    1.15
 2024-12-24 ICT_IDLE       CE   1  12:17 12:17  12:18     23777.70  23747.70   30.00 12:32  23785.60 BASE_PRIORITY            5.90    8.50   13.60
 2024-12-24 CORE           CE   1  12:30 12:31  12:32     23785.60  23774.90   10.70 12:39  23795.60 P51_OPENING5_LOCK        8.00   19.35    4.45
-2024-12-26 CORE           PE   1  09:55 09:56  09:57     23791.45  23810.85   19.40 13:37  23741.45 TRAIL                   48.00  137.85   12.55
+2024-12-26 CORE           PE   1  09:55 09:56  09:57     23791.45  23810.85   19.40 13:36  23718.05 X3_PEAK_WICK            71.40  137.85   12.55
 2024-12-30 SWEEP_MSS_FVG  PE   1  10:19 10:20  10:21     23762.45  23784.00   21.55 10:23  23784.00 SL                     -23.55    0.00   14.65
 2024-12-30 ICT_IDLE       PE   1  10:47 10:47  10:48     23825.00  23855.00   30.00 11:21  23802.80 BASE_PRIORITY           20.20   50.75   19.40
 2024-12-30 CORE           CE   1  11:19 11:20  11:21     23802.80  23791.90   10.90 12:24  23852.80 SELECTIVE_PROFIT_LO~    48.00  112.55    3.40
@@ -833,7 +919,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-01-20 CORE           PE   1  09:30 09:32  09:34     23193.05  23224.70   31.65 09:57  23224.70 SL                     -33.65   22.40   31.65
 2025-01-20 CORE           CE   1  10:26 10:31  10:34     23261.80  23245.50   16.30 15:10  23362.35 EOD                     98.55  129.30   15.10
 2025-01-21 ICT_IDLE       PE   1  09:54 09:54  09:55     23345.10  23375.10   30.00 09:57  23285.10 TARGET                  58.00   60.00    7.60
-2025-01-21 SMC_NEW_RANGE  PE   1  10:14 10:15  10:16     23250.80  23266.60   15.80 10:44  23200.80 TRAIL                   48.00  123.10    0.00
+2025-01-21 SMC_NEW_RANGE  PE   1  10:14 10:15  10:16     23250.80  23266.60   15.80 10:36  23170.20 R2_DOUBLE_MOMENTUM_~    78.60  123.10    0.00
 2025-01-21 ICT_SECOND_EN~ PE   1  10:49 10:49  10:50     23203.70  23233.70   30.00 11:10  23143.70 TARGET                  58.00   60.00   14.00
 2025-01-22 REV_PB_RELEASE CE   1  14:22 14:23  14:24     23107.05  23082.60   24.45 14:27  23116.80 P51_OPENING5_LOCK        7.75   19.25    1.30
 2025-01-23 ICT_IDLE       PE   1  10:30 10:30  10:31     23236.15  23266.15   30.00 10:51  23220.85 BASE_PRIORITY           13.30   14.80   10.05
@@ -850,7 +936,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-02-01 CORE           CE   1  09:40 09:41  09:42     23565.90  23542.95   22.95 09:56  23542.95 SL                     -24.95   19.60   11.80
 2025-02-01 ICT_IDLE       PE   1  12:04 12:04  12:05     23468.45  23498.45   30.00 12:09  23408.45 TARGET                  58.00   60.00    0.00
 2025-02-01 ICT_SECOND_EN~ CE   1  12:48 12:48  12:49     23403.55  23373.55   30.00 13:07  23373.55 SL                     -32.00   24.80   30.00
-2025-02-04 CORE           PE   1  10:00 10:02  10:03     23547.15  23565.55   18.40 11:05  23497.15 SELECTIVE_PROFIT_LO~    48.00  124.00    9.40
+2025-02-04 CORE           PE   1  10:00 10:02  10:03     23547.15  23565.55   18.40 11:02  23487.15 X4_FAILED_RECOVERY      58.00  124.00    9.40
 2025-02-04 ICT_IDLE       CE   1  12:25 12:25  12:26     23572.95  23542.95   30.00 12:33  23604.25 BASE_PRIORITY           29.30   30.35   10.80
 2025-02-04 CORE           CE   2  12:31 12:32  12:33     23604.25  23577.05   27.20 13:57  23682.70 RAPID_REVERSAL_80       76.45  108.35   24.00
 2025-02-06 ICT_IDLE       PE   1  09:46 09:46  09:47     23664.80  23694.80   30.00 11:12  23604.80 TARGET                  58.00   60.00    3.90
@@ -869,7 +955,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-02-21 CORE           PE   1  09:47 09:49  09:50     22828.35  22852.95   24.60 11:39  22817.60 FAILED_SWING_EXIT        8.75   95.05    9.35
 2025-02-21 ICT_IDLE       CE   1  14:04 14:04  14:05     22751.00  22721.00   30.00 15:10  22808.85 EOD                     55.85   57.35    0.05
 2025-02-24 CORE           PE   1  09:27 09:37  09:39     22578.65  22626.45   47.80 15:10  22561.95 EOD                     14.70   59.85   41.40
-2025-02-28 CORE           PE   1  09:29 09:30  09:31     22319.95  22340.00   20.05 14:44  22169.59 ADDITIONAL_PEAK_PRO~   148.36  214.80    0.35
+2025-02-28 CORE           PE   1  09:29 09:30  09:31     22319.95  22340.00   20.05 13:49  22146.15 X1_STRUCTURAL_180      171.80  214.80    0.35
 2025-03-03 CORE           PE   1  09:57 10:00  10:02     22040.10  22075.70   35.60 10:28  22076.15 SL                     -38.05   27.85   36.05
 2025-03-03 SMC_NEW_DOUBLE PE   1  11:08 11:11  11:12     22011.85  22025.55   13.70 11:14  22025.55 SL                     -15.70    6.15   11.15
 2025-03-03 CORE           CE   1  13:02 13:05  13:06     22129.25  22105.00   24.25 13:20  22139.25 V3_PROFIT_LOCK           8.00   44.90   11.50
@@ -899,7 +985,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-03-25 ICT_IDLE       PE   1  12:09 12:09  12:10     23726.80  23756.80   30.00 12:18  23666.80 TARGET                  58.00   60.00    1.40
 2025-03-25 ICT_SECOND_EN~ CE   1  14:01 14:01  14:02     23726.40  23696.40   30.00 14:44  23696.40 SL                     -32.00   18.20   30.00
 2025-03-26 CORE           PE   1  09:31 09:35  09:36     23669.10  23714.60   45.50 09:42  23659.10 V3_PROFIT_LOCK           8.00   27.70   27.10
-2025-03-26 SMC_NEW_RANGE  PE   1  11:44 11:45  11:46     23629.35  23640.90   11.55 15:10  23509.20 EOD                    118.15  177.65    8.70
+2025-03-26 SMC_NEW_RANGE  PE   1  11:44 11:45  11:46     23629.35  23640.90   11.55 14:05  23559.35 R4_KEY_LEVEL_RECOVE~    68.00  128.75    8.70
 2025-03-27 CORE           CE   1  09:24 09:27  09:30     23543.80  23518.00   25.80 09:35  23518.00 SL                     -27.80   18.30   25.80
 2025-03-27 SMC_NEW_DOUBLE CE   1  10:03 10:04  10:05     23595.95  23578.65   17.30 10:38  23578.65 SL                     -19.30   30.80    9.30
 2025-03-27 ICT_IDLE       PE   1  11:44 11:44  11:45     23611.50  23641.50   30.00 13:15  23586.40 BASE_PRIORITY           23.10   36.65    3.75
@@ -918,7 +1004,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-04-11 REV_PB_RELEASE PE   1  12:55 12:57  12:58     22897.30  22904.90    7.60 13:03  22904.90 SL                      -9.60   11.90    5.20
 2025-04-21 CORE           CE   1  10:49 10:50  10:51     24087.40  24070.70   16.70 13:41  24137.40 TRAIL                   48.00  102.15    0.85
 2025-04-22 ICT_IDLE       PE   1  11:42 11:42  11:43     24207.80  24237.80   30.00 14:48  24147.80 TARGET                  58.00   60.00   13.60
-2025-04-23 CORE           PE   1  09:27 09:28  09:29     24331.30  24349.65   18.35 11:44  24228.10 FAILED_SWING_EXIT      101.20  211.35   14.40
+2025-04-23 CORE           PE   1  09:27 09:28  09:29     24331.30  24349.65   18.35 11:03  24183.35 R4_OPEN_CLOSE_LEVEL~   145.95  211.35   14.40
 2025-04-24 REV_PB_RELEASE PE   1  11:24 11:25  11:26     24264.85  24273.15    8.30 12:07  24269.00 TRAIL_GAP               -6.15   11.95    6.40
 2025-04-25 ICT_IDLE       PE   1  12:06 12:06  12:07     23887.55  23917.55   30.00 12:12  23917.55 SL                     -32.00    4.35   30.00
 2025-04-25 CORE           CE   1  12:29 12:36  12:37     23961.55  23934.00   27.55 14:07  24093.92 ADDITIONAL_PEAK_PRO~   130.37  189.10   18.35
@@ -926,7 +1012,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-04-28 ICT_IDLE       PE   1  12:49 12:49  12:50     24338.65  24368.65   30.00 14:40  24278.65 TARGET                  58.00   60.00   16.45
 2025-04-29 ICT_IDLE       PE   1  10:25 10:25  10:26     24335.65  24365.65   30.00 11:07  24365.65 SL                     -32.00   30.15   30.00
 2025-04-30 REV_PB_RELEASE PE   1  10:07 10:11  10:12     24350.90  24366.55   15.65 11:00  24345.90 P51_RECOVERY_LOCK        3.00   60.50   12.05
-2025-05-02 CORE           PE   1  10:51 10:52  10:54     24454.20  24492.25   38.05 12:47  24307.03 ADDITIONAL_PEAK_PRO~   145.17  215.70    0.00
+2025-05-02 CORE           PE   1  10:51 10:52  10:54     24454.20  24492.25   38.05 12:46  24303.21 R4_OPEN_CLOSE_LEVEL~   148.99  215.70    0.00
 2025-05-05 REV_PB_RELEASE CE   1  10:16 10:17  10:18     24488.85  24468.30   20.55 10:54  24493.85 P51_RECOVERY_LOCK        3.00   37.55   13.15
 2025-05-07 CORE           CE   1  09:21 09:25  09:28     24413.80  24349.20   64.60 09:47  24349.20 SL                     -66.60   35.80   64.60
 2025-05-07 ICT_IDLE       CE   1  12:00 12:00  12:01     24355.95  24325.95   30.00 14:11  24415.95 TARGET                  58.00   60.00   10.60
@@ -936,10 +1022,10 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-05-13 ICT_IDLE       CE   1  10:57 10:57  10:58     24725.15  24695.15   30.00 11:01  24785.15 TARGET                  58.00   60.00    0.00
 2025-05-13 ICT_SECOND_EN~ CE   1  11:13 11:13  11:14     24712.75  24682.75   30.00 11:17  24772.75 TARGET                  58.00   60.00    4.45
 2025-05-13 SMC_NEW_DOUBLE PE   1  12:37 12:40  12:41     24654.95  24671.15   16.20 14:39  24614.95 TRAIL                   38.00   94.25   14.95
-2025-05-14 REV_PB_RELEASE PE   1  11:36 11:39  11:40     24699.00  24711.25   12.25 13:25  24649.00 SELECTIVE_PROFIT_LO~    48.00  163.45    9.20
+2025-05-14 REV_PB_RELEASE PE   1  11:36 11:39  11:40     24699.00  24711.25   12.25 12:59  24577.46 X3_PEAK_WICK           119.54  163.45    9.20
 2025-05-15 ICT_IDLE       CE   1  11:14 11:14  11:15     24617.25  24587.25   30.00 11:18  24677.25 TARGET                  58.00   60.00    8.70
 2025-05-15 SMC_NEW_DOUBLE CE   1  12:13 12:16  12:17     24721.55  24696.05   25.50 12:19  24696.05 SL                     -27.50   18.50    6.75
-2025-05-15 CORE           CE   1  13:21 13:29  13:30     24905.25  24878.60   26.65 14:01  25039.55 RAPID_REVERSAL_80      132.30  184.55    0.00
+2025-05-15 CORE           CE   1  13:21 13:29  13:30     24905.25  24878.60   26.65 14:34  25052.95 X2_HARD_STOP           145.70  211.00    0.00
 2025-05-16 ICT_IDLE       PE   1  10:21 10:21  10:22     25022.80  25052.80   30.00 11:08  24962.80 TARGET                  58.00   60.00    1.35
 2025-05-16 REV_PB_RELEASE PE   1  14:18 14:19  14:20     25003.40  25017.80   14.40 14:26  25017.80 SL                     -16.40    3.10   12.20
 2025-05-19 CORE           PE   1  09:34 09:35  09:36     25020.50  25036.70   16.20 09:43  25010.50 V3_PROFIT_LOCK           8.00   42.50    0.60
@@ -953,7 +1039,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-05-23 CORE           CE   1  09:30 09:31  09:33     24724.75  24696.10   28.65 10:33  24766.60 TRAIL                   39.85  101.90    2.25
 2025-05-26 ICT_IDLE       CE   1  09:52 09:52  09:53     25061.50  25031.50   30.00 09:54  25071.00 BASE_PRIORITY            7.50   12.40    1.00
 2025-05-27 CORE           PE   1  09:38 09:41  09:42     24810.45  24841.65   31.20 10:56  24799.95 FAILED_SWING_EXIT        8.50   72.75   26.30
-2025-05-27 SMC_NEW_FVG    CE   1  11:14 11:15  11:16     24906.00  24880.65   25.35 11:37  24990.10 RAPID_REVERSAL_90       82.10  156.90   17.40
+2025-05-27 SMC_NEW_FVG    CE   1  11:14 11:15  11:16     24906.00  24880.65   25.35 11:37  24990.10 R1_FAST_RANGE_EXHAU~    82.10  156.90   17.40
 2025-05-27 ICT_IDLE       PE   1  12:12 12:12  12:13     24954.75  24984.75   30.00 12:23  24894.75 TARGET                  58.00   60.00   12.70
 2025-05-27 SMC_NEW_DOUBLE PE   1  12:27 12:30  12:31     24831.70  24854.35   22.65 12:32  24854.35 SL                     -24.65   11.75    4.50
 2025-05-27 SMC_NEW_DOUBLE PE   1  14:06 14:07  14:08     24765.00  24787.45   22.45 14:45  24787.45 SL                     -24.45   60.90   19.95
@@ -986,7 +1072,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-06-23 CORE           CE   1  10:23 10:24  10:28     24892.20  24875.50   16.70 15:10  24982.25 EOD                     88.05  164.80    6.65
 2025-06-24 CORE           PE   1  09:34 09:35  09:36     25188.45  25210.70   22.25 10:02  25210.70 SL                     -24.25   69.95   21.40
 2025-06-24 ICT_IDLE       CE   1  10:51 10:51  10:52     25187.80  25157.80   30.00 11:05  25247.80 TARGET                  58.00   60.00    2.90
-2025-06-24 CORE           PE   1  13:18 13:21  13:22     25159.50  25183.65   24.15 13:42  25088.45 RAPID_REVERSAL_90       69.05  128.00   16.35
+2025-06-24 CORE           PE   1  13:18 13:21  13:22     25159.50  25183.65   24.15 13:55  25082.00 R1_FAST_RANGE_EXHAU~    75.50  151.90   16.35
 2025-06-24 ICT_SECOND_EN~ CE   1  14:29 14:29  14:30     25039.15  25009.15   30.00 15:10  25044.25 EOD                      3.10   37.90   23.65
 2025-06-26 CORE           CE   1  09:19 09:20  09:23     25330.85  25281.05   49.80 10:31  25358.45 TRAIL                   25.60  107.05    9.30
 2025-06-26 SWEEP_MSS_FVG  PE   1  12:51 12:52  12:53     25364.50  25383.45   18.95 13:00  25383.45 SL                     -20.95    8.30   13.40
@@ -995,7 +1081,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-06-27 ICT_IDLE       CE   1  11:02 11:02  11:03     25600.30  25570.30   30.00 15:10  25631.30 EOD                     29.00   53.90    6.00
 2025-07-01 CORE           CE   1  09:23 09:25  09:30     25574.20  25552.00   22.20 09:55  25552.00 SL                     -24.20   19.20   22.20
 2025-07-01 ICT_IDLE       PE   1  10:07 10:07  10:08     25552.60  25582.60   30.00 15:10  25544.10 EOD                      6.50   50.80    3.30
-2025-07-02 CORE           PE   1  09:29 09:31  09:32     25560.35  25576.45   16.10 15:10  25471.85 EOD                     86.50  181.60    5.50
+2025-07-02 CORE           PE   1  09:29 09:31  09:32     25560.35  25576.45   16.10 15:00  25433.23 R3_PREMIUM_DIVERGEN~   125.12  181.60    5.50
 2025-07-03 ICT_IDLE       PE   1  10:01 10:01  10:02     25549.80  25579.80   30.00 11:47  25489.80 TARGET                  58.00   60.00   26.90
 2025-07-03 CORE           PE   3  14:24 14:25  14:30     25453.55  25485.35   31.80 15:10  25416.35 EOD                     35.20   69.20    0.00
 2025-07-04 ICT_IDLE       CE   1  11:43 11:43  11:44     25360.20  25330.20   30.00 14:36  25420.20 TARGET                  58.00   60.00   28.55
@@ -1028,7 +1114,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-08-06 CORE           PE   1  09:41 09:46  09:49     24613.40  24627.45   14.05 09:52  24621.01 P51_CORE_FAILURE        -9.61    6.90    7.61
 2025-08-06 ICT_IDLE       CE   1  10:04 10:04  10:05     24596.45  24566.45   30.00 10:35  24579.45 SL                     -19.00   53.00   17.00
 2025-08-06 CORE           PE   2  10:52 10:55  10:57     24554.80  24569.40   14.60 11:29  24569.40 SL                     -16.60    6.60   14.60
-2025-08-07 CORE           PE   1  10:02 10:04  10:06     24474.35  24487.10   12.75 14:12  24426.55 TRAIL                   45.80  130.20   12.30
+2025-08-07 CORE           PE   1  10:02 10:04  10:06     24474.35  24487.10   12.75 14:05  24414.35 X6_HGB_PROFIT_LOCK      58.00  130.20   12.30
 2025-08-07 ICT_IDLE       CE   1  14:26 14:26  14:27     24453.85  24423.85   30.00 14:44  24513.85 TARGET                  58.00   60.00   16.90
 2025-08-08 CORE           PE   1  09:46 09:47  09:50     24484.05  24506.60   22.55 11:18  24449.28 TRAIL                   32.77   75.75   12.75
 2025-08-08 ICT_IDLE       PE   1  12:51 12:51  12:52     24456.60  24486.60   30.00 12:55  24471.55 BASE_PRIORITY          -16.95    4.45   14.95
@@ -1056,7 +1142,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-09-02 SMC_NEW_RANGE  PE   1  13:52 13:53  13:54     24644.75  24658.55   13.80 14:11  24586.30 RAPID_REVERSAL_30       56.45  108.00    0.00
 2025-09-03 CORE           CE   1  12:07 12:11  12:13     24628.00  24602.80   25.20 12:53  24602.80 SL                     -27.20   21.05   25.20
 2025-09-03 CORE           CE   1  14:14 14:18  14:20     24664.50  24656.55    7.95 14:42  24656.55 SL                      -9.95   15.60    7.95
-2025-09-04 CORE           PE   2  10:33 10:36  10:40     24828.90  24850.65   21.75 14:44  24772.25 SELECTIVE_PROFIT_LO~    54.65  115.65   19.95
+2025-09-04 CORE           PE   2  10:33 10:36  10:40     24828.90  24850.65   21.75 14:31  24747.94 R4_OPEN_CLOSE_LEVEL~    78.96  115.65   19.95
 2025-09-05 ICT_IDLE       PE   1  14:01 14:01  14:02     24779.55  24809.55   30.00 15:10  24748.55 EOD                     29.00   58.80    3.50
 2025-09-08 CORE           PE   1  09:21 09:22  09:23     24784.00  24805.40   21.40 09:26  24779.00 V3_PROFIT_LOCK           3.00   25.50    0.75
 2025-09-08 ICT_IDLE       CE   1  10:55 10:55  10:56     24783.90  24753.90   30.00 12:36  24843.90 TARGET                  58.00   60.00    5.00
@@ -1097,9 +1183,9 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-10-09 ICT_IDLE       CE   1  09:50 09:50  09:51     25055.45  25025.45   30.00 10:11  25025.45 SL                     -32.00    6.15   30.00
 2025-10-09 SMC_NEW_RANGE  CE   1  11:06 11:07  11:08     25131.25  25115.60   15.65 15:10  25195.80 EOD                     62.55   68.00   11.50
 2025-10-14 CORE           PE   3  09:49 09:51  09:52     25227.50  25238.80   11.30 10:25  25194.70 RAPID_REVERSAL_30       30.80   62.75    7.85
-2025-10-14 CORE           PE   1  11:14 11:15  11:18     25148.50  25174.65   26.15 13:30  25110.70 TRAIL                   35.80   87.95   20.70
+2025-10-14 CORE           PE   1  11:14 11:15  11:18     25148.50  25174.65   26.15 12:52  25088.50 R3_PREMIUM_DIVERGEN~    58.00   87.95   20.70
 2025-10-16 CORE           CE   1  09:24 09:26  09:32     25435.35  25405.70   29.65 15:10  25583.75 EOD                    146.40  190.05   23.35
-2025-10-17 CORE           CE   3  10:04 10:05  10:07     25634.05  25610.50   23.55 12:54  25688.40 SELECTIVE_PROFIT_LO~    52.35  147.45    1.30
+2025-10-17 CORE           CE   3  10:04 10:05  10:07     25634.05  25610.50   23.55 12:47  25737.26 R3_PREMIUM_DIVERGEN~   101.22  147.45    1.30
 2025-10-17 ICT_IDLE       PE   1  13:02 13:02  13:03     25707.45  25737.45   30.00 13:34  25647.45 TARGET                  58.00   60.00    1.05
 2025-10-20 CORE           CE   1  09:27 09:29  09:30     25879.40  25846.15   33.25 09:38  25846.15 SL                     -35.25   15.90   21.05
 2025-10-20 ICT_IDLE       PE   1  13:06 13:06  13:07     25904.40  25934.40   30.00 13:51  25844.40 TARGET                  58.00   60.00    2.05
@@ -1127,7 +1213,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-11-07 REV_PB_RELEASE CE   1  10:31 10:34  10:35     25364.95  25353.10   11.85 15:10  25482.15 EOD                    115.20  186.30   10.75
 2025-11-11 SMC_NEW_FVG    PE   1  10:32 10:33  10:34     25470.50  25482.25   11.75 10:56  25482.25 SL                     -13.75   21.25    8.95
 2025-11-11 CORE           CE   2  13:17 13:18  13:22     25612.10  25594.30   17.80 15:10  25681.95 EOD                     67.85   90.65    6.75
-2025-11-13 FAILED_PULLBA~ CE   2  10:05 10:07  10:08     25892.25  25877.05   15.20 13:58  25957.25 SELECTIVE_PROFIT_LO~    63.00  118.45    0.80
+2025-11-13 FAILED_PULLBA~ CE   2  10:05 10:07  10:08     25892.25  25877.05   15.20 12:36  25952.25 R3_PREMIUM_DIVERGEN~    58.00   95.35    0.80
 2025-11-14 ICT_IDLE       CE   1  12:46 12:46  12:47     25800.05  25770.05   30.00 13:39  25770.05 SL                     -32.00   20.15   30.00
 2025-11-14 Re-entry + ne~ CE   1  14:11 14:11  14:12     25766.90  25736.90   30.00 15:00  25826.90 TARGET                  58.00   60.00    9.75
 2025-11-17 CORE           PE   1  09:41 09:47  09:49     25950.35  25974.75   24.40 09:56  25974.75 SL                     -26.40    0.85   24.40
@@ -1139,7 +1225,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-11-26 SMC_NEW_DOUBLE CE   1  12:01 12:02  12:03     26146.70  26139.40    7.30 15:10  26212.20 EOD                     63.50   68.45    0.70
 2025-11-27 CORE           CE   1  09:25 09:27  09:32     26278.55  26258.65   19.90 09:39  26258.65 SL                     -21.90    3.00   19.90
 2025-11-27 ICT_IDLE       PE   1  10:06 10:06  10:07     26294.40  26324.40   30.00 11:49  26234.40 TARGET                  58.00   60.00   16.05
-2025-11-27 CORE           PE   1  12:00 12:02  12:03     26243.65  26262.55   18.90 14:11  26193.65 TRAIL                   48.00  101.75   13.30
+2025-11-27 CORE           PE   1  12:00 12:02  12:03     26243.65  26262.55   18.90 13:55  26183.65 R3_PREMIUM_DIVERGEN~    58.00  101.75   13.30
 2025-11-28 ICT_IDLE       CE   1  09:46 09:46  09:47     26218.25  26188.25   30.00 10:46  26278.25 TARGET                  58.00   60.00    1.90
 2025-12-01 SMC_NEW_DOUBLE PE   1  10:40 10:45  10:46     26253.70  26259.65    5.95 11:33  26259.65 SL                      -7.95   29.55    3.10
 2025-12-01 ICT_IDLE       CE   1  12:34 12:34  12:35     26162.85  26132.85   30.00 14:05  26222.85 TARGET                  58.00   60.00   13.90
@@ -1172,7 +1258,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2025-12-19 SMC_NEW_RANGE  CE   1  10:41 10:42  10:43     25973.15  25961.30   11.85 10:57  25961.30 SL                     -13.85    6.10    9.15
 2025-12-22 CORE           CE   1  09:18 09:20  09:22     26115.35  26087.50   27.85 15:10  26173.75 EOD                     56.40   65.35    4.15
 2025-12-23 CORE           PE   1  09:21 09:22  09:25     26150.80  26171.45   20.65 09:58  26171.45 SL                     -22.65   31.75   20.65
-2025-12-26 CORE           PE   1  09:34 09:35  09:36     26103.70  26114.15   10.45 15:10  26046.30 EOD                     55.40   95.10    2.85
+2025-12-26 CORE           PE   1  09:34 09:35  09:36     26103.70  26114.15   10.45 15:02  26043.70 R3_PREMIUM_DIVERGEN~    58.00   95.10    2.85
 2025-12-29 ICT_IDLE       PE   1  09:46 09:46  09:47     26079.75  26109.75   30.00 10:20  26019.75 TARGET                  58.00   60.00    2.10
 2025-12-29 CORE           PE   3  13:19 13:37  13:38     25936.95  25951.20   14.25 13:49  25951.20 SL                     -16.25    6.50   14.15
 2025-12-31 ICT_IDLE       CE   1  09:45 09:45  09:46     25977.20  25947.20   30.00 10:41  26037.20 TARGET                  58.00   60.00    5.45
@@ -1193,9 +1279,9 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-01-20 ICT_IDLE       PE   1  10:10 10:10  10:11     25486.75  25516.75   30.00 12:21  25426.75 TARGET                  58.00   60.00   17.25
 2026-01-20 CORE           PE   3  12:37 12:41  12:45     25411.95  25431.75   19.80 12:51  25431.75 SL                     -21.80    6.35   19.80
 2026-01-20 CORE           CE   1  14:14 14:15  14:16     25367.00  25358.20    8.80 14:20  25358.20 SL                     -10.80    9.75    8.15
-2026-01-21 CORE           PE   3  10:27 10:29  10:31     25094.30  25120.50   26.20 10:59  24997.20 RAPID_REVERSAL_90       95.10  174.10    6.00
+2026-01-21 CORE           PE   3  10:27 10:29  10:31     25094.30  25120.50   26.20 11:10  25004.30 R1_FAST_RANGE_EXHAU~    88.00  174.10    6.00
 2026-01-21 CORE           PE   3  13:47 13:48  13:49     25185.45  25208.90   23.45 14:17  25175.45 V3_PROFIT_LOCK           8.00   54.05   15.85
-2026-01-22 SMC_NEW_RANGE  PE   1  10:24 10:27  10:28     25314.35  25334.75   20.40 11:24  25264.35 TRAIL                   48.00  111.90   18.15
+2026-01-22 SMC_NEW_RANGE  PE   1  10:24 10:27  10:28     25314.35  25334.75   20.40 11:24  25254.35 X6_HGB_PROFIT_LOCK      58.00  111.90   18.15
 2026-01-22 ICT_IDLE       PE   1  11:34 11:34  11:35     25248.35  25278.35   30.00 11:47  25188.35 TARGET                  58.00   60.00   10.80
 2026-01-22 SMC_NEW_DOUBLE PE   1  11:46 11:47  11:48     25184.50  25206.05   21.55 11:49  25206.05 SL                     -23.55    6.65   11.05
 2026-01-22 ICT_SECOND_EN~ PE   1  14:26 14:26  14:27     25205.85  25235.85   30.00 14:29  25235.85 SL                     -32.00    1.40   30.00
@@ -1272,13 +1358,13 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-03-20 ICT_IDLE       CE   1  11:11 11:11  11:12     23273.20  23243.20   30.00 11:21  23333.20 TARGET                  58.00   60.00    6.10
 2026-03-20 REV_PB_RELEASE PE   1  12:14 12:15  12:16     23220.65  23234.90   14.25 12:33  23170.65 TRAIL                   48.00  100.30    0.80
 2026-03-20 SMC_NEW_FVG    PE   1  13:43 13:44  13:45     23233.70  23253.80   20.10 14:04  23221.70 MIN_PROFIT_LOCK         10.00   48.45    0.30
-2026-03-20 CORE           PE   1  14:11 14:12  14:13     23206.15  23229.35   23.20 15:03  23156.15 SELECTIVE_PROFIT_LO~    48.00  138.25    1.35
+2026-03-20 CORE           PE   1  14:11 14:12  14:13     23206.15  23229.35   23.20 15:01  23122.40 R4_OPEN_CLOSE_LEVEL~    81.76  138.25    1.35
 2026-03-23 ICT_IDLE       PE   1  10:05 10:05  10:06     22616.85  22646.85   30.00 10:19  22556.85 TARGET                  58.00   60.00   16.20
 2026-03-23 ICT_SECOND_EN~ PE   1  11:27 11:27  11:28     22544.90  22574.90   30.00 12:24  22484.90 TARGET                  58.00   60.00   26.70
 2026-03-24 ICT_IDLE       PE   1  10:18 10:18  10:19     22740.30  22770.30   30.00 10:33  22680.30 TARGET                  58.00   60.00   26.50
 2026-03-24 REV_PB_RELEASE CE   1  11:06 11:08  11:09     22685.75  22661.40   24.35 12:28  22860.61 ADDITIONAL_PEAK_PRO~   172.86  249.80    7.25
 2026-03-25 CORE           CE   1  09:18 09:20  09:22     23195.45  23132.95   62.50 11:38  23358.97 ADDITIONAL_PEAK_PRO~   161.52  238.80   18.00
-2026-03-27 CORE           PE   1  09:32 09:33  09:35     23018.10  23063.90   45.80 12:51  22972.15 FAILED_SWING_EXIT       43.95  111.70   37.65
+2026-03-27 CORE           PE   1  09:32 09:33  09:35     23018.10  23063.90   45.80 12:27  22958.10 X6_HGB_PROFIT_LOCK      58.00  111.70   37.65
 2026-03-30 ICT_IDLE       CE   1  13:05 13:05  13:06     22502.65  22472.65   30.00 13:25  22472.65 SL                     -32.00   13.70   30.00
 2026-04-01 SMC_NEW_DOUBLE PE   1  10:20 10:25  10:26     22799.25  22828.15   28.90 11:28  22800.20 FAILED_SWING_EXIT       -2.95   60.65   21.00
 2026-04-01 ICT_IDLE       PE   1  11:42 11:42  11:43     22804.10  22834.10   30.00 11:48  22744.10 TARGET                  58.00   60.00    3.05
@@ -1306,10 +1392,10 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-04-20 SMC_NEW_FVG    PE   1  12:15 12:16  12:17     24429.45  24439.10    9.65 12:21  24439.10 SL                     -11.65    3.45    6.75
 2026-04-20 CORE           PE   1  13:24 13:25  13:27     24367.45  24398.00   30.55 13:30  24393.16 P51_CORE_FAILURE       -27.71    8.25   25.71
 2026-04-21 CORE           CE   1  10:32 10:33  10:34     24512.55  24497.20   15.35 15:10  24572.30 EOD                     57.75   87.60    1.25
-2026-04-22 CORE           PE   1  09:22 09:24  09:25     24465.35  24488.40   23.05 10:43  24415.35 TRAIL                   48.00  111.65    1.10
+2026-04-22 CORE           PE   1  09:22 09:24  09:25     24465.35  24488.40   23.05 10:38  24395.35 R4_KEY_LEVEL_RECOVE~    68.00  111.65    1.10
 2026-04-22 REV_PB_RELEASE PE   1  12:11 12:12  12:13     24416.30  24427.45   11.15 12:29  24411.30 P51_RECOVERY_LOCK        3.00   16.15    6.45
 2026-04-23 ICT_IDLE       CE   1  14:02 14:02  14:03     24229.95  24199.95   30.00 14:20  24199.95 SL                     -32.00    7.55   30.00
-2026-04-24 CORE           PE   1  09:31 09:32  09:35     24017.30  24054.45   37.15 11:21  23929.25 RAPID_REVERSAL_80       86.05  113.05    9.85
+2026-04-24 CORE           PE   1  09:31 09:32  09:35     24017.30  24054.45   37.15 11:29  23933.45 X2_NO_CONTINUATION      81.85  113.05    9.85
 2026-04-27 CORE           CE   1  09:47 09:48  09:49     24079.00  24061.75   17.25 10:14  24061.75 SL                     -19.25   28.35   10.10
 2026-04-27 REV_PB_RELEASE PE   1  10:29 10:30  10:31     24041.40  24059.50   18.10 10:48  24059.50 SL                     -20.10   28.40   14.85
 2026-04-27 ICT_RECOVERY   CE   1  12:31 12:31  12:32     24065.80  24058.65    7.15 15:10  24093.05 EOD                     25.25   64.50    3.25
@@ -1330,14 +1416,14 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-05-07 CORE           PE   1  11:24 11:25  11:27     24295.30  24310.70   15.40 11:30  24307.94 P51_CORE_FAILURE       -14.64    5.50   12.64
 2026-05-07 CORE           PE   1  13:16 13:17  13:18     24374.10  24399.50   25.40 15:10  24317.85 EOD                     54.25   65.75   11.20
 2026-05-08 ICT_IDLE       PE   1  12:21 12:21  12:22     24188.05  24218.05   30.00 14:02  24128.05 TARGET                  58.00   60.00   14.60
-2026-05-12 CORE           PE   1  09:19 09:24  09:26     23657.50  23738.40   80.90 13:16  23544.50 RAPID_REVERSAL_80      111.00  151.15   17.70
+2026-05-12 CORE           PE   1  09:19 09:24  09:26     23657.50  23738.40   80.90 14:01  23483.30 X2_CAP_OR_RESERVATI~   172.20  178.10   17.70
 2026-05-13 ICT_IDLE       PE   1  10:07 10:07  10:08     23412.25  23442.25   30.00 10:20  23442.25 SL                     -32.00   31.00   30.00
 2026-05-13 Re-entry + ne~ PE   1  13:42 13:42  13:43     23529.75  23559.75   30.00 14:44  23469.75 TARGET                  58.00   60.00    5.25
 2026-05-14 ICT_IDLE       CE   1  09:50 09:50  09:51     23495.20  23465.20   30.00 09:55  23465.20 SL                     -32.00    7.60   30.00
 2026-05-14 CORE           PE   2  10:02 10:06  10:09     23464.45  23492.60   28.15 10:13  23492.60 SL                     -30.15    4.80   28.15
 2026-05-14 REV_PB_RELEASE CE   1  10:16 10:17  10:18     23505.20  23481.35   23.85 10:22  23481.35 SL                     -25.85   11.05   21.50
 2026-05-14 Re-entry + ne~ CE   1  10:58 10:58  10:59     23442.20  23412.20   30.00 11:15  23459.85 BASE_PRIORITY           15.65   19.15   14.35
-2026-05-14 CORE           CE   1  11:13 11:14  11:15     23459.85  23444.75   15.10 15:10  23673.80 EOD                    211.95  316.80    0.85
+2026-05-14 CORE           CE   1  11:13 11:14  11:15     23459.85  23444.75   15.10 14:20  23720.73 X1_STRUCTURAL_180      258.88  308.75    0.85
 2026-05-15 CORE           PE   1  09:33 09:34  09:35     23748.80  23774.60   25.80 09:40  23774.60 SL                     -27.80   14.70   24.10
 2026-05-15 CORE           PE   1  13:35 13:37  13:39     23739.70  23770.80   31.10 15:10  23647.20 EOD                     90.50  128.90   10.95
 2026-05-18 CORE           CE   1  10:07 10:16  10:17     23375.15  23353.90   21.25 11:48  23506.26 ADDITIONAL_PEAK_PRO~   129.11  187.30   19.60
@@ -1374,7 +1460,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-06-23 CORE           PE   1  11:51 11:55  11:57     23991.60  24025.05   33.45 15:10  23844.05 EOD                    145.55  175.60    0.95
 2026-06-24 CORE           CE   1  09:20 09:21  09:23     23868.30  23840.70   27.60 09:48  23840.70 SL                     -29.60   26.40   27.60
 2026-06-25 ICT_IDLE       CE   1  10:03 10:03  10:04     24169.75  24139.75   30.00 11:57  24229.75 TARGET                  58.00   60.00    9.45
-2026-06-25 STRUCT_REV     PE   1  13:56 13:57  13:58     24179.90  24192.35   12.45 15:10  24061.80 EOD                    116.10  137.70    7.95
+2026-06-25 STRUCT_REV     PE   1  13:56 13:57  13:58     24179.90  24192.35   12.45 14:53  24109.90 R4_KEY_LEVEL_RECOVE~    68.00  112.90    7.95
 2026-06-29 CORE           PE   1  09:21 09:24  09:27     24062.35  24105.25   42.90 09:38  24047.35 P51_PRIOR_DAY_LOCK      13.00   56.60   11.50
 2026-07-01 CORE           CE   2  09:42 09:44  09:45     23943.50  23927.00   16.50 12:28  24008.50 SELECTIVE_PROFIT_LO~    63.00  106.10    0.05
 2026-07-01 REV_PB_RELEASE PE   1  13:19 13:20  13:21     24021.35  24031.45   10.10 13:35  24031.45 SL                     -12.10   19.30    6.60
@@ -1395,14 +1481,14 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-07-16 CORE           PE   2  13:33 13:37  13:38     24073.35  24093.05   19.70 13:56  24093.05 SL                     -21.70   21.60   10.55
 2026-07-20 ICT_IDLE       CE   1  12:37 12:37  12:38     24168.70  24138.70   30.00 12:44  24159.25 BASE_PRIORITY          -11.45    4.60   10.90
 2026-07-20 CORE           PE   3  12:41 12:43  12:47     24155.15  24173.30   18.15 12:57  24173.30 SL                     -20.15   18.90   18.15
-2026-07-21 CORE           PE   1  09:57 10:01  10:02     24225.50  24235.90   10.40 14:49  24184.55 TRAIL                   38.95   89.60    4.35
+2026-07-21 CORE           PE   1  09:57 10:01  10:02     24225.50  24235.90   10.40 13:10  24155.50 R4_KEY_LEVEL_RECOVE~    68.00   89.60    4.35
 2026-07-22 CORE           PE   1  09:20 09:26  09:31     24053.10  24111.35   58.25 10:57  24028.60 TRAIL                   22.50   79.25    0.80
 2026-07-22 ICT_IDLE       PE   1  11:35 11:35  11:36     24042.90  24072.90   30.00 11:58  24030.45 BASE_PRIORITY           10.45   15.75    6.10
 2026-07-22 ICT_RECOVERY   PE   1  11:57 11:57  11:58     24030.45  24033.25    2.80 13:31  23988.65 MAJOR_MSS               39.80   68.85    1.25
 2026-07-23 REV_PB_RELEASE PE   1  09:34 09:35  09:36     23902.25  23918.55   16.30 09:39  23918.55 SL                     -18.30    9.65    1.85
 2026-07-23 CORE           CE   2  09:54 09:55  09:56     23932.85  23920.40   12.45 11:30  23942.85 V3_PROFIT_LOCK           8.00   57.85    1.95
 2026-07-23 ICT_IDLE       CE   1  13:53 13:53  13:54     23859.95  23829.95   30.00 14:43  23829.95 SL                     -32.00   31.30   30.00
-2026-07-24 CORE           PE   1  09:33 09:34  09:35     23688.80  23703.00   14.20 10:47  23647.62 TRAIL                   39.17   82.35    7.40
+2026-07-24 CORE           PE   1  09:33 09:34  09:35     23688.80  23703.00   14.20 10:39  23628.80 R3_PREMIUM_DIVERGEN~    58.00   82.35    7.40
 2026-07-24 ICT_IDLE       PE   1  14:26 14:26  14:27     23777.40  23807.40   30.00 15:10  23757.35 EOD                     18.05   29.75   16.75
 2026-07-27 ICT_IDLE       CE   1  11:08 11:08  11:09     23930.70  23900.70   30.00 11:31  23971.70 BASE_PRIORITY           39.00   39.75    7.95
 2026-07-27 SMC_NEW_FVG    PE   1  11:52 11:53  11:54     23951.85  23958.15    6.30 11:54  23958.15 SL                      -8.30    0.00    0.00
@@ -1443,9 +1529,9 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-09-10 FAILED_PULLBA~ PE   2  10:05 10:06  10:07     23417.65  23426.40    8.75 10:17  23426.75 SL                     -11.10   13.25    8.65
 2026-09-10 STRUCT_REV     PE   1  13:02 13:05  13:06     23433.65  23441.35    7.70 13:11  23441.60 SL                      -9.95   10.50    7.00
 2026-09-11 SMC_NEW_DOUBLE CE   1  13:58 14:00  14:01     23400.15  23383.30   16.85 15:10  23413.15 EOD                     11.00   47.75   12.95
-2026-09-15 CORE           PE   1  09:19 09:22  09:25     23473.80  23506.85   33.05 10:13  23394.55 RAPID_REVERSAL_80       77.25  104.00    0.25
+2026-09-15 CORE           PE   1  09:19 09:22  09:25     23473.80  23506.85   33.05 10:12  23393.80 R2_DOUBLE_MOMENTUM_~    78.00  104.00    0.25
 2026-09-15 SMC_NEW_DOUBLE PE   1  13:05 13:06  13:07     23305.35  23315.75   10.40 15:10  23173.25 EOD                    130.10  152.85    5.85
-2026-09-17 CORE           CE   1  11:14 11:17  11:18     23241.75  23222.30   19.45 13:26  23291.75 SELECTIVE_PROFIT_LO~    48.00  121.50    7.10
+2026-09-17 CORE           CE   1  11:14 11:17  11:18     23241.75  23222.30   19.45 13:25  23301.75 X6_HGB_PROFIT_LOCK      58.00  121.50    7.10
 2026-09-18 CORE           PE   1  09:24 09:25  09:26     23317.00  23332.65   15.65 09:37  23315.35 RAPID_REVERSAL_30       -0.35   30.20    2.45
 2026-09-18 ICT_IDLE       PE   1  09:49 09:49  09:50     23311.75  23341.75   30.00 13:04  23341.75 SL                     -32.00   22.00   30.00
 2026-09-22 CORE           PE   2  10:34 10:35  10:39     23406.00  23424.45   18.45 14:14  23344.70 SELECTIVE_PROFIT_LO~    59.30  120.05    5.30
@@ -1458,7 +1544,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-09-29 REV_PB_RELEASE PE   1  13:17 13:19  13:20     22669.80  22684.50   14.70 13:47  22657.80 MIN_PROFIT_LOCK         10.00   40.70    2.00
 2026-09-30 CORE           PE   1  14:20 14:21  14:24     22666.05  22709.90   43.85 15:10  22624.95 EOD                     39.10   70.85   11.15
 2026-10-01 CORE           CE   1  09:27 09:28  09:29     22537.30  22511.50   25.80 09:54  22542.30 STRUCTURAL_MIN_PROF~     3.00   41.20    5.95
-2026-10-01 CORE           PE   1  12:33 12:42  12:43     22466.20  22487.25   21.05 13:03  22358.45 RAPID_REVERSAL_80      105.75  164.90    2.05
+2026-10-01 CORE           PE   1  12:33 12:42  12:43     22466.20  22487.25   21.05 13:04  22365.15 R1_FAST_RANGE_EXHAU~    99.05  164.90    2.05
 2026-10-05 CORE           PE   1  10:03 10:04  10:05     22551.25  22568.35   17.10 11:30  22501.47 TRAIL                   47.77   99.55   13.80
 2026-10-05 SMC_NEW_FVG    CE   1  13:38 13:39  13:40     22508.75  22492.45   16.30 14:05  22518.20 FAILED_SWING_EXIT        7.45   60.65    9.25
 2026-10-06 SMC_NEW_RANGE  CE   1  09:51 09:54  09:55     22642.50  22632.65    9.85 10:09  22632.65 SL                     -11.85   24.85    7.65
@@ -1469,12 +1555,12 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-10-09 CORE           PE   1  09:22 09:23  09:25     22303.40  22341.65   38.25 09:27  22341.65 SL                     -40.25    8.65   38.25
 2026-10-09 CORE           CE   1  09:44 09:46  09:49     22441.60  22426.85   14.75 15:10  22537.35 EOD                     93.75  139.15    6.75
 2026-10-12 CORE           PE   2  10:45 10:50  10:51     22447.30  22468.25   20.95 15:10  22308.55 EOD                    136.75  140.65    1.45
-2026-10-13 CORE           CE   1  09:20 09:22  09:25     22456.35  22409.30   47.05 10:38  22500.20 TRAIL                   41.85  124.80    3.60
+2026-10-13 CORE           CE   1  09:20 09:22  09:25     22456.35  22409.30   47.05 10:25  22536.35 R2_DOUBLE_MOMENTUM_~    78.00  124.80    3.60
 2026-10-13 ICT_IDLE       PE   1  12:41 12:41  12:42     22545.80  22575.80   30.00 13:52  22560.05 BASE_PRIORITY          -16.25   23.90   14.65
-2026-10-13 CORE           CE   2  13:58 14:03  14:04     22569.55  22546.05   23.50 15:00  22680.10 RAPID_REVERSAL_80      108.55  143.65    6.40
+2026-10-13 CORE           CE   2  13:58 14:03  14:04     22569.55  22546.05   23.50 15:10  22694.65 X2_CAP_OR_RESERVATI~   123.10  143.65    6.40
 2026-10-14 SMC_NEW_RANGE  CE   1  10:40 10:43  10:44     22741.45  22730.25   11.20 10:45  22730.25 SL                     -13.20    0.80    7.50
 2026-10-14 REV_PB_RELEASE CE   1  13:39 13:42  13:43     22608.60  22594.95   13.65 15:10  22607.30 EOD                     -3.30   59.00   13.40
-2026-10-15 CORE           CE   1  09:27 09:29  09:32     22751.75  22731.55   20.20 15:10  22947.20 EOD                    193.45  304.65    7.40
+2026-10-15 CORE           CE   1  09:27 09:29  09:32     22751.75  22731.55   20.20 14:39  22987.81 X1_STRUCTURAL_180      234.06  304.65    7.40
 2026-10-16 CORE           PE   1  09:28 09:31  09:32     22938.35  22965.25   26.90 09:37  22933.35 V3_PROFIT_LOCK           3.00   24.55    9.85
 2026-10-16 HTF_OB_TYPE_B  PE   1  13:58 13:59  14:00     23127.55  23135.55    8.00 15:10  23089.85 EOD                     35.70   55.20    2.85
 2026-10-19 CORE           PE   1  09:22 09:24  09:26     23067.75  23131.55   63.80 09:32  23057.35 TRAIL                    8.40   97.25    0.00
@@ -1482,9 +1568,9 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-10-19 REV_PB_RELEASE PE   1  11:16 11:24  11:25     23061.25  23078.60   17.35 15:10  22856.65 EOD                    202.60  216.25    1.50
 2026-10-21 REV_PB_RELEASE PE   1  09:55 09:56  09:57     23017.60  23043.50   25.90 10:17  22965.65 RAPID_REVERSAL_90       49.95   93.45   20.50
 2026-10-21 CORE           CE   1  10:29 10:33  10:34     22976.95  22947.75   29.20 11:08  22947.75 SL                     -31.20   20.10   28.95
-2026-10-21 CORE           PE   1  11:14 11:15  11:16     22942.60  22956.35   13.75 15:10  22710.90 EOD                    229.70  292.70    7.05
+2026-10-21 CORE           PE   1  11:14 11:15  11:16     22942.60  22956.35   13.75 15:04  22703.80 X1_STRUCTURAL_180      236.80  292.70    7.05
 2026-10-22 ICT_IDLE       PE   1  11:14 11:14  11:15     22776.05  22806.05   30.00 11:34  22716.05 TARGET                  58.00   60.00    4.60
-2026-10-23 CORE           PE   1  09:26 09:28  09:31     22715.10  22746.15   31.05 10:42  22501.74 ADDITIONAL_PEAK_PRO~   211.36  308.05   15.80
+2026-10-23 CORE           PE   1  09:26 09:28  09:31     22715.10  22746.15   31.05 10:39  22496.05 X3_PEAK_WICK           217.05  308.05   15.80
 2026-10-26 CORE           PE   1  10:58 11:00  11:01     22598.25  22622.70   24.45 11:17  22588.25 V3_PROFIT_LOCK           8.00   37.10   19.95
 2026-10-26 FAILED_PULLBA~ CE   2  14:01 14:03  14:04     22662.15  22647.65   14.50 15:10  22710.85 EOD                     46.70   56.45    2.95
 2026-10-27 ICT_IDLE       CE   1  09:47 09:47  09:48     22740.70  22710.70   30.00 10:03  22800.70 TARGET                  58.00   60.00   13.00
@@ -1496,7 +1582,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-10-30 ICT_IDLE       CE   1  10:08 10:08  10:09     22945.00  22915.00   30.00 10:16  22915.00 SL                     -32.00    2.70   30.00
 2026-11-02 CORE           CE   1  09:44 09:45  09:51     23325.40  23303.55   21.85 09:55  23305.23 P51_CORE_FAILURE       -22.17    5.30   20.17
 2026-11-02 CORE           PE   2  12:28 12:30  12:32     23321.55  23340.55   19.00 13:20  23262.70 SELECTIVE_PROFIT_LO~    56.85  110.90    0.00
-2026-11-03 CORE           CE   1  09:43 09:46  09:48     23631.60  23600.60   31.00 14:24  23678.85 TRAIL                   45.25  114.65   21.50
+2026-11-03 CORE           CE   1  09:43 09:46  09:48     23631.60  23600.60   31.00 14:17  23691.60 X4_FAILED_RECOVERY      58.00  114.65   21.50
 2026-11-03 ICT_IDLE       CE   1  14:27 14:27  14:28     23677.85  23647.85   30.00 15:10  23706.40 EOD                     26.55   41.25    4.65
 2026-11-04 CORE           CE   1  09:23 09:26  09:29     23934.65  23876.60   58.05 10:17  23892.75 FAILED_SWING_EXIT      -43.90   11.70   41.90
 2026-11-04 ICT_IDLE       PE   1  10:34 10:34  10:35     23849.30  23879.30   30.00 11:02  23789.30 TARGET                  58.00   60.00   25.45
@@ -1504,7 +1590,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-11-04 CORE           CE   2  12:55 12:56  12:57     23827.35  23812.25   15.10 14:02  23877.35 SELECTIVE_PROFIT_LO~    48.00   90.10    4.90
 2026-11-05 CORE           CE   2  13:02 13:13  13:19     24482.15  24459.70   22.45 13:55  24537.60 SELECTIVE_PROFIT_LO~    53.45   97.75    5.80
 2026-11-06 REV_PB_RELEASE PE   1  10:11 10:13  10:14     24627.60  24651.85   24.25 10:18  24651.85 SL                     -26.25    2.95   23.40
-2026-11-09 CORE           PE   1  09:26 09:30  09:31     24950.00  24977.45   27.45 10:49  24891.80 RAPID_REVERSAL_90       56.20  111.25   17.25
+2026-11-09 CORE           PE   1  09:26 09:30  09:31     24950.00  24977.45   27.45 10:52  24900.00 X2_HARD_STOP            48.00  111.25   17.25
 2026-11-09 REV_PB_RELEASE PE   1  12:12 12:15  12:16     24915.55  24937.80   22.25 13:01  24937.80 SL                     -24.25   40.25   18.75
 2026-11-09 ICT_IDLE       PE   1  13:27 13:27  13:28     24880.05  24910.05   30.00 13:35  24910.05 SL                     -32.00   10.50   30.00
 2026-11-11 ICT_IDLE       CE   1  09:50 09:50  09:51     25403.15  25373.15   30.00 09:53  25391.90 BASE_PRIORITY          -13.25    3.70   14.55
@@ -1515,9 +1601,9 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-11-13 SMC_NEW_FVG    PE   1  12:05 12:07  12:08     25122.00  25131.70    9.70 12:35  25112.00 P51_OPENING5_LOCK        8.00   40.35    1.65
 2026-11-13 CORE           PE   1  13:44 13:47  13:48     25093.80  25112.35   18.55 14:38  25112.35 SL                     -20.55   39.40   17.05
 2026-11-16 CORE           CE   1  09:37 09:38  09:40     25291.30  25261.45   29.85 10:02  25298.80 RAPID_REVERSAL_30        5.50   46.30    8.90
-2026-11-16 SMC_NEW_FVG    PE   1  10:19 10:20  10:21     25290.35  25305.05   14.70 11:01  25240.35 SELECTIVE_PROFIT_LO~    48.00  100.10    4.95
+2026-11-16 SMC_NEW_FVG    PE   1  10:19 10:20  10:21     25290.35  25305.05   14.70 10:52  25210.60 R2_DOUBLE_MOMENTUM_~    77.75  100.10    4.95
 2026-11-16 SMC_NEW_DOUBLE PE   1  13:57 14:00  14:01     25193.20  25208.80   15.60 14:21  25208.80 SL                     -17.60   21.10   15.20
-2026-11-17 CORE           CE   1  09:42 09:45  09:51     25370.10  25338.50   31.60 13:05  25411.45 TRAIL                   39.35  131.25   11.25
+2026-11-17 CORE           CE   1  09:42 09:45  09:51     25370.10  25338.50   31.60 13:04  25430.10 X6_HGB_PROFIT_LOCK      58.00  131.25   11.25
 2026-11-17 ICT_IDLE       PE   1  13:56 13:56  13:57     25459.80  25489.80   30.00 15:02  25399.80 TARGET                  58.00   60.00   17.15
 2026-11-18 SWEEP_MSS_FVG  PE   1  09:32 09:33  09:34     25310.80  25336.60   25.80 09:52  25260.80 TRAIL                   48.00  104.60    3.55
 2026-11-18 ICT_IDLE       PE   1  10:11 10:11  10:12     25294.40  25324.40   30.00 10:37  25234.40 TARGET                  58.00   60.00   19.15
@@ -1529,14 +1615,14 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-11-19 ICT_IDLE       CE   1  13:52 13:52  13:53     25388.30  25358.30   30.00 14:18  25448.30 TARGET                  58.00   60.00    5.65
 2026-11-20 ICT_IDLE       CE   1  12:20 12:20  12:21     25645.25  25615.25   30.00 12:30  25705.25 TARGET                  58.00   60.00    0.65
 2026-11-25 CORE           CE   2  10:43 10:45  10:48     25847.65  25818.15   29.50 11:27  25906.40 SELECTIVE_PROFIT_LO~    56.75   95.05    6.75
-2026-11-25 CORE           PE   2  12:35 12:38  12:40     25786.00  25825.90   39.90 13:31  25742.25 SELECTIVE_PROFIT_LO~    41.75  151.85    5.20
+2026-11-25 CORE           PE   2  12:35 12:38  12:40     25786.00  25825.90   39.90 13:28  25693.11 R4_OPEN_CLOSE_LEVEL~    90.89  151.85    5.20
 2026-11-26 CORE           CE   1  10:19 10:20  10:21     25881.60  25856.60   25.00 11:01  25937.95 RAPID_REVERSAL_90       54.35   93.35   23.35
 2026-11-26 ICT_IDLE       PE   1  11:15 11:15  11:16     25938.00  25968.00   30.00 11:34  25878.00 TARGET                  58.00   60.00    6.70
 2026-11-27 REV_PB_RELEASE PE   1  10:15 10:17  10:18     25832.25  25858.95   26.70 13:45  25700.23 ADDITIONAL_PEAK_PRO~   130.02  188.60   18.45
 2026-12-01 CORE           PE   1  09:57 10:00  10:02     25968.45  26001.45   33.00 11:34  25895.00 RAPID_REVERSAL_80       71.45  104.10   26.65
 2026-12-01 ICT_IDLE       CE   1  12:22 12:22  12:23     25988.90  25958.90   30.00 12:39  25958.90 SL                     -32.00   32.95   30.00
 2026-12-01 SMC_NEW_DOUBLE PE   1  13:50 13:51  13:52     25877.80  25891.10   13.30 13:58  25891.10 SL                     -15.30    8.90   11.70
-2026-12-02 CORE           PE   1  09:24 09:26  09:31     25657.10  25699.05   41.95 10:55  25577.90 RAPID_REVERSAL_80       77.20  110.20   27.75
+2026-12-02 CORE           PE   1  09:24 09:26  09:31     25657.10  25699.05   41.95 11:03  25588.30 X2_NO_CONTINUATION      66.80  110.20   27.75
 2026-12-02 SMC_NEW_RANGE  PE   1  11:51 11:55  11:56     25562.05  25576.65   14.60 12:12  25576.65 SL                     -16.60   25.25   11.25
 2026-12-02 CORE           CE   2  12:36 12:38  12:40     25610.40  25581.65   28.75 15:07  25581.65 SL                     -30.75   45.90   28.75
 2026-12-03 CORE           PE   3  09:46 09:47  09:50     25655.15  25685.85   30.70 13:03  25534.85 ADDITIONAL_PEAK_PRO~   118.30  174.40    6.15
@@ -1559,7 +1645,7 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-12-17 CORE           PE   1  09:28 09:30  09:32     25511.05  25552.15   41.10 10:18  25552.15 SL                     -43.10   55.15   41.10
 2026-12-17 SMC_NEW_DOUBLE CE   1  11:54 11:55  11:56     25612.70  25597.25   15.45 13:06  25597.25 SL                     -17.45   52.75    9.90
 2026-12-18 CORE_PB2_BOS   CE   2  10:00 10:01  10:04     25638.80  25619.95   18.85 15:10  25795.00 EOD                    154.20  158.20   12.70
-2026-12-22 CORE           PE   1  09:22 09:23  09:25     25478.10  25511.90   33.80 13:21  25321.15 ADDITIONAL_PEAK_PRO~   154.95  230.25   15.60
+2026-12-22 CORE           PE   1  09:22 09:23  09:25     25478.10  25511.90   33.80 13:18  25305.28 X1_STRUCTURAL_180      170.81  230.25   15.60
 2026-12-23 CORE           CE   1  09:41 09:42  09:43     25427.95  25403.05   24.90 09:48  25432.95 V3_PROFIT_LOCK           3.00   44.00   20.90
 2026-12-23 ICT_IDLE       PE   1  11:11 11:11  11:12     25369.90  25399.90   30.00 11:45  25399.90 SL                     -32.00   26.15   30.00
 2026-12-24 CORE           PE   3  10:05 10:08  10:09     25372.65  25393.00   20.35 13:21  25334.65 FAILED_SWING_EXIT       36.00   87.40    2.65
@@ -1567,12 +1653,13 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-12-28 REV_PB_RELEASE CE   1  13:27 13:28  13:29     25304.35  25291.95   12.40 13:39  25291.95 SL                     -14.40   14.30   11.40
 2026-12-29 ICT_IDLE       CE   1  09:56 09:56  09:57     25400.40  25370.40   30.00 10:14  25370.40 SL                     -32.00   12.45   30.00
 2026-12-29 CORE           PE   2  11:28 11:31  11:33     25275.85  25291.80   15.95 13:11  25209.90 SELECTIVE_PROFIT_LO~    63.95  103.20   10.05
+2026-12-30 CORE           PE   1  10:34 10:35  10:39     25386.75  25410.05   23.30 15:10  25046.45 EOD                    338.30  359.50   10.60
 Structural SL fills: 230
 
 ENTRIES BY ENTRY HOUR (CUMULATIVE)
 _entry_hour
 09:00    405
-10:00    337
+10:00    338
 11:00    189
 12:00    190
 13:00    167
@@ -1581,21 +1668,21 @@ _entry_hour
 
 MFE BEFORE ORIGINAL SL / ICT ACTUAL EXIT (CUMULATIVE THRESHOLD COUNTS)
 MFE points  trades reaching
-       20+             1004
-       30+              887
-       40+              783
-       50+              695
-       60+              612
-       80+              303
-      100+              219
+       20+             1005
+       30+              888
+       40+              784
+       50+              696
+       60+              613
+       80+              304
+      100+              217
       130+              133
-      150+              105
-      180+               66
-      200+               47
-      250+               21
-      300+               10
+      150+              106
+      180+               68
+      200+               49
+      250+               23
+      300+               12
 
-TOTAL 1401 W=880 L=521 FLAT=0 NET=38241.89 MFE=81418.40 MAE=17349.29 AVG_MAE=12.38 INDEX POINTS
+TOTAL 1402 W=881 L=521 FLAT=0 NET=39935.22 MFE=81828.99 MAE=17359.89 AVG_MAE=12.38 INDEX POINTS
 Terminal report only; the fitted model may be saved locally (no cached trade results).
 
 ADDITIONAL ICT ENTRY IMPACT
@@ -1603,61 +1690,61 @@ ADDITIONAL ICT ENTRY IMPACT
 MONTHLY | INDEX POINTS (2-point charge included)
 Period     Entries   Wins  Losses      Net PnL   New N   New W   New L      New PnL
 2023-01         24     18       6      1063.40       6       6       0       282.00
-2023-02         29     20       9      1088.89      12      11       1       533.80
-2023-03         30     20      10      1137.50       7       6       1       172.55
+2023-02         29     20       9      1365.39      12      11       1       533.80
+2023-03         30     20      10      1163.55       7       6       1       172.55
 2023-04         16     11       5       345.57       7       6       1       170.25
 2023-05         24     15       9       563.96       6       6       0       175.20
 2023-06         18     10       8       340.07       5       5       0       250.65
-2023-07         21     12       9       517.00       3       3       0       136.30
-2023-08         30     20      10       674.85      11      10       1       278.65
-2023-09         24     20       4       800.17       8       7       1       160.65
+2023-07         21     12       9       410.75       3       3       0       136.30
+2023-08         30     20      10       678.21      11      10       1       278.65
+2023-09         24     20       4       835.02       8       7       1       160.65
 2023-10         27     19       8       604.95      11      10       1       327.85
 2023-11         18     12       6       333.20       6       6       0       164.05
 2023-12         26     16      10       558.36      12       9       3       397.65
 2024-01         37     25      12      1339.03      13      11       2       262.60
-2024-02         35     23      12       953.95      17      15       2       695.20
-2024-03         25     14      11       792.31       8       5       3       111.15
-2024-04         22     16       6       972.25       8       8       0       401.45
-2024-05         30     21       9      1031.10      13      12       1       487.30
+2024-02         35     23      12       993.50      17      15       2       695.20
+2024-03         25     14      11       873.78       8       5       3       111.15
+2024-04         22     16       6      1048.95       8       8       0       401.45
+2024-05         30     21       9      1080.87      13      12       1       487.30
 2024-06         22     19       3       983.91      11      10       1       366.00
 2024-07         22     17       5       716.30       7       7       0       345.10
-2024-08         29     20       9       502.15       9       9       0       400.85
-2024-09         33     17      16       436.02      12       8       4       161.75
-2024-10         43     26      17      1508.49      16      12       4       455.10
-2024-11         26     15      11       911.80      13       8       5       256.60
-2024-12         32     25       7      1097.01      13      13       0       557.65
-2025-01         38     21      17       715.10      12       9       3       297.95
-2025-02         23     17       6       720.86       9       7       2       311.15
-2025-03         36     22      14       688.41       9       7       2       218.00
-2025-04         20     13       7       592.71       9       6       3       206.10
-2025-05         34     24      10      1089.13      10      10       0       446.45
-2025-06         33     18      15       775.90      11       9       2       310.95
-2025-07         25     13      12       472.54       7       6       1       274.95
-2025-08         33     18      15       628.31      10       8       2       396.30
-2025-09         37     19      18       471.05      10      10       0       332.45
-2025-10         29     19      10       850.95       9       8       1       384.20
-2025-11         24     16       8       760.95       9       8       1       370.60
-2025-12         36     18      18       449.95      10       9       1       409.50
-2026-01         33     20      13       721.75      10       7       3       279.45
+2024-08         29     20       9       561.79       9       9       0       400.85
+2024-09         33     17      16       479.42      12       8       4       161.75
+2024-10         43     26      17      1559.69      16      12       4       455.10
+2024-11         26     15      11       922.67      13       8       5       256.60
+2024-12         32     25       7      1107.16      13      13       0       557.65
+2025-01         38     21      17       745.70      12       9       3       297.95
+2025-02         23     17       6       754.30       9       7       2       311.15
+2025-03         36     22      14       638.26       9       7       2       218.00
+2025-04         20     13       7       637.46       9       6       3       206.10
+2025-05         34     24      10      1177.89      10      10       0       446.45
+2025-06         33     18      15       782.35      11       9       2       310.95
+2025-07         25     13      12       511.16       7       6       1       274.95
+2025-08         33     18      15       640.51      10       8       2       396.30
+2025-09         37     19      18       495.36      10      10       0       332.45
+2025-10         29     19      10       922.02       9       8       1       384.20
+2025-11         24     16       8       765.95       9       8       1       370.60
+2025-12         36     18      18       452.55      10       9       1       409.50
+2026-01         33     20      13       724.65      10       7       3       279.45
 2026-02         39     13      26       103.96      12       6       6       141.75
-2026-03         31     19      12      1245.08      11       7       4       278.00
-2026-04         39     20      19       694.24      11       4       7        19.95
-2026-05         32     20      12      1069.67      13       8       5       207.10
-2026-06         25     16       9       661.50       8       5       3       216.35
-2026-07         31     18      13       795.82      10       5       5        63.30
+2026-03         31     19      12      1292.89      11       7       4       278.00
+2026-04         39     20      19       710.04      11       4       7        19.95
+2026-05         32     20      12      1177.80      13       8       5       207.10
+2026-06         25     16       9       613.40       8       5       3       216.35
+2026-07         31     18      13       843.70      10       5       5        63.30
 2026-08         19     13       6       440.08       5       3       2        13.15
-2026-09         31     22       9       991.80       8       5       3       156.60
-2026-10         37     24      13      1717.09       6       2       4        10.60
-2026-11         39     26      13      1151.00       9       7       2       329.30
-2026-12         34     20      14      1161.80       9       3       6       -18.00
+2026-09         31     22       9      1002.55       8       5       3       156.60
+2026-10         37     24      13      1814.49       6       2       4        10.60
+2026-11         39     26      13      1253.09       9       7       2       329.30
+2026-12         35     21      14      1505.56       9       3       6       -18.00
 
 YEARLY
 Period     Entries   Wins  Losses      Net PnL   New N   New W   New L      New PnL
-2023           287    193      94      8027.92      94      85       9      3049.60
-2024           356    238     118     11244.33     140     118      22      4500.75
-2025           368    218     150      8215.86     115      97      18      3958.60
-2026           390    231     159     10753.79     112      62      50      1697.55
-TOTAL         1401    880     521     38241.89     461     362      99     13206.50
+2023           287    193      94      8262.43      94      85       9      3049.60
+2024           356    238     118     11667.07     140     118      22      4500.75
+2025           368    218     150      8523.51     115      97      18      3958.60
+2026           391    232     159     11482.21     112      62      50      1697.55
+TOTAL         1402    881     521     39935.22     461     362      99     13206.50
 Research only: ICT 2023–2025 in-sample; PQS 2023–2024 in-sample and 2025–26 rolling fits. 2026 PQS override selected retrospectively.
 No cached trades or backtest results; only the fitted model is cached.
 ICT MFE/MAE are measured over the actual trade; target-bar MAE is conservative.

@@ -395,6 +395,11 @@ Q9=[('CORE',[('protected8','>=',1),('age8','<=',30),('retrace8','>=',.79),('room
 
 # Source: smc_rules.py :: Base
 class Base(le.ProtectedPosition):
+ def finish(self,t,px,reason):
+  result=super().finish(t,px,reason)
+  if EXIT_X2_ENABLED and str(reason).startswith('RAPID_REVERSAL'):
+   result['_extension_state']=copy.deepcopy({k:v for k,v in self.__dict__.items() if k!='comparison_exit'})
+  return result
  def __init__(self,r,k,mode):
   super().__init__(r,k,mode);self.lock=le.LOCK_CONFIG if le.scopeok(dict(r,setup=setup_family(r)),le.LOCK_SCOPE) else None
   self.original_stop=r['sl'];self.pre_original_sl_mfe=0.;self.original_sl_hit=False
@@ -1746,7 +1751,10 @@ def replay(data,rows,mode,position_cls,prefix=False,options=DEFAULT_OPTIONS,prev
   if not reasons and options.enable_s9 and _s9_block(data,row):reasons=('S9',)
   if reasons:
    row=dict(row,virtual_entry=True,entry_filters=reasons)
-  return position_cls(row if row.get('continuation_type') else entry_stop_row(row,data,options),index,mode)
+  obj=position_cls(row if row.get('continuation_type') else entry_stop_row(row,data,options),index,mode)
+  obj._extension_context=research_context.get((row['entry_time'],row['side'],row['setup']))
+  obj._extension_options=options
+  return obj
  def profit_exit(i,px,reason):
   if options.fixed_entries or options.enable_profit_e4_e6:
    result=active.finish(t[i],px,reason)
@@ -3711,7 +3719,7 @@ def _core7_live_filter(d,base,audit,pos,previous,enabled):
 
 # ---- End CORE7 ----
 
-def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None,enable_v3=None,enable_p51=None):
+def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None,enable_v3=None,enable_p51=None,option_snapshots=None,r14_adr=None):
     """Shared chronological prefix replay for SHADOW alerts. Last bar is observed open only.
     Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
     and one-position ICT scheduler without using the ICT trade's future outcome.
@@ -3732,7 +3740,8 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
         actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
         actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
         actual,audit,actual_pos=_v3_live_filter(d,actual,audit,actual_pos,v3_live)
-        return _p51_live_filter(d,actual,audit,actual_pos,previous,p51_live)
+        actual,audit,actual_pos=_p51_live_filter(d,actual,audit,actual_pos,previous,p51_live)
+        return _r14_live_filter(day,d,actual,audit,actual_pos,previous,option_snapshots,r14_adr)
     if bundle is None:bundle=_load_live_quality_model()
     model,lim,n=bundle
     import contextlib,io,datetime
@@ -3765,6 +3774,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
     actual,audit,actual_pos=_v3_live_filter(d,actual,audit,actual_pos,v3_live)
     actual,audit,actual_pos=_p51_live_filter(d,actual,audit,actual_pos,previous,p51_live)
+    actual,audit,actual_pos=_r14_live_filter(day,d,actual,audit,actual_pos,previous,option_snapshots,r14_adr,details,open_state[0] if open_state else None)
     return sorted(actual+details,key=lambda r:(r['exit_time'],r['entry_time'])),audit+entries,actual_pos or (open_state[0] if open_state else None)
 
 def _print_combined(base_map,extra,year=None,month=None,print_trades=False):
@@ -4130,7 +4140,7 @@ def _v3_live_transform(d, row, state=None):
                 v3_shadow_entry=row['entry_time'])
     # Do not expose shadow outcome fields in an active entry audit.
     entry_row={key:value for key,value in actual.items() if key not in
-               ('exit_time','exit_price','net','reason','mfe','mae','mfe_before_original_sl')}
+               ('exit_time','exit_price','net','reason','mfe','mae','mfe_before_original_sl','_extension_state')}
     actual['risk']=abs(actual['entry']-actual['sl'])
     if actual.get('A',0)>0:actual['risk_A']=actual['risk']/actual['A']
     def excursions(idx,px=None):
@@ -4325,6 +4335,553 @@ def _p51_report_filter(actual,details,data_map,previous_map,days):
 # ---- End P51 ----
 
 
+# ---- R1-R4 | shared completed-minute profit protection (experimental) ----
+# Fixed original scheduling, no signal/entry changes, no ICT or retry changes.
+# All four enabled; R3 is premium-only and needs same-expiry, same-strike CE/PE.
+# Runtime monitor appends mode-separated CSVs under data/premium.
+# Historical access: NIFTY_OPTION_DB_DIR or NIFTY_PREMIUM_REPLAY_MODE.
+EXIT_R1_ENABLED=True
+EXIT_R2_ENABLED=True
+EXIT_R3_ENABLED=True
+EXIT_R4_ENABLED=True
+EXIT_X1_ENABLED=True   # +180 structural ratchet
+EXIT_X2_ENABLED=True   # +110 three-state extension
+EXIT_X3_ENABLED=True   # peak wick exhaustion
+EXIT_X4_ENABLED=True   # CORE failed recovery
+EXIT_X5_ENABLED=True   # opening range sweep
+EXIT_X6_ENABLED=True   # frozen HGB profit lock
+
+_R14_ADR_CACHE={}
+_R14_WARNED=set()
+
+def _r14_warn(message):
+    if message not in _R14_WARNED:
+        _R14_WARNED.add(message)
+        print('R1-R4 | '+message,file=sys.stderr,flush=True)
+
+def _r14_adr_context(tasks):
+    hist=[];ctx={}
+    for day,g,_ in sorted(tasks,key=lambda z:z[0]):
+        ctx[day]=float(np.median(hist[-15:])) if hist else float('nan')
+        hist.append(float(g.high.max()-g.low.min()))
+    return ctx
+
+def _r14_live_adr(day):
+    if day not in _R14_ADR_CACHE:
+        paths=[ROOT/'data'/f'NIFTY_{y}_1min.csv' for y in (int(day[:4])-1,int(day[:4]))]
+        paths=[p for p in paths if p.is_file()]
+        if not paths:return float('nan')
+        tasks,_=sessions(paths)
+        prior=[(d,g,p) for d,g,p in tasks if d<day]
+        if not prior:return float('nan')
+        _R14_ADR_CACHE[day]=float(np.median([g.high.max()-g.low.min() for _,g,_ in prior[-15:]]))
+    return _R14_ADR_CACHE[day]
+
+def _r14_option_files(day):
+    import re
+    explicit=os.environ.get('NIFTY_OPTION_DB_FILE','')
+    if explicit:return [Path(explicit)] if Path(explicit).is_file() else []
+    dirs=[Path(x) for x in os.environ.get('NIFTY_OPTION_DB_DIR','').split(os.pathsep) if x]
+    if not dirs:
+        # Default layout: myscripts/OptionsGreeksEngine_2/oidata/YYYY/db.
+        # Search only expected sibling folders and the local data directory.
+        dirs=[ROOT/'data'/'option_greeks']
+        for parent in (ROOT,*ROOT.parents):
+            dirs.append(parent/'OptionsGreeksEngine_2'/'oidata'/day[:4]/'db')
+        if os.name=='nt':
+            dirs.append(Path(r'C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\OptionsGreeksEngine_2\oidata')/day[:4]/'db')
+    paths=set()
+    for folder in dirs:
+        if folder.is_file():paths.add(folder);continue
+        if not folder.is_dir():continue
+        for f in folder.rglob('*.db'):
+            stamp=re.search(r'(20\d\d)[_-](\d\d)[_-](\d\d)',f.stem)
+            if stamp:
+                try:
+                    diff=(pd.Timestamp('-'.join(stamp.groups()))-pd.Timestamp(day)).days
+                    # Historical expiry-named DBs can contain earlier sessions.
+                    if f.stem.startswith('oi_live_'):
+                        if not -1<=diff<=2:continue
+                    elif not -1<=diff<=14:continue
+                except ValueError:continue
+            paths.add(f)
+    return sorted(paths)
+
+def _r14_premium_directory():
+    return Path(os.environ.get('NIFTY_PREMIUM_DIR') or ROOT/'data'/'premium')
+
+def _r14_identity(row):
+    return '|'.join(str(row.get(k,'')) for k in ('date','entry_time','side','setup'))
+
+def _r14_load_recorded_premium(day,d,mode,prefix):
+    """One CSV per calendar day/mode; never merge quotes belonging to two trades.
+    Only last samples within 20 seconds of a completed minute are accepted.
+    Raw receipt timestamps are not exchange execution timestamps.
+    """
+    # Live uses the requested daily filename. Paper stays separate; accept
+    # the earlier _live suffix if it already exists.
+    path=_r14_premium_directory()/(f'NIFTY_{day}.csv' if mode=='live' else f'NIFTY_{day}_paper.csv')
+    if mode=='live' and not path.is_file():path=_r14_premium_directory()/f'NIFTY_{day}_live.csv'
+    if not path.is_file():return {}
+    try:
+        q=pd.read_csv(path,dtype={'trade_id':str,'expiry':str,'ce_id':str,'pe_id':str,'mode':str})
+        q=q[q['mode']==mode].copy()
+        q['ts']=pd.to_datetime(q['quote_received_at'],errors='coerce',utc=True).dt.tz_convert('Asia/Kolkata')
+        q=q[q.ts.notna() & (q.ts.dt.strftime('%Y-%m-%d')==day) & (q.ts.dt.second>=40)]
+        q['minute']=q.ts.dt.strftime('%H:%M')
+        if prefix:q=q[q.minute<d[4][-1]]
+        q=q[q.minute.isin(d[5])]
+        for name in ('ce_ltp','pe_ltp','strike'):q[name]=pd.to_numeric(q[name],errors='coerce')
+        q=q[np.isfinite(q[['ce_ltp','pe_ltp','strike']]).all(axis=1)&(q.ce_ltp>0)&(q.pe_ltp>0)&(q.strike>0)]
+        groups={};contracts={}
+        for identity,g in q.groupby('trade_id'):
+            # Reject a trade rather than splice different contracts together.
+            if len(g[['expiry','strike','ce_id','pe_id']].drop_duplicates())!=1:continue
+            g=g.sort_values('ts').drop_duplicates('minute',keep='last')
+            groups[str(identity)]={r.minute:(float(r.ce_ltp),float(r.pe_ltp)) for r in g.itertuples()}
+            first=g.iloc[0];contracts[str(identity)]={'strike':float(first.strike),'expiry':str(first.expiry),'ce_id':str(first.ce_id),'pe_id':str(first.pe_id)}
+        return {'trades':groups,'contracts':contracts}
+    except (OSError,ValueError,KeyError,TypeError,pd.errors.ParserError) as exc:
+        _r14_warn('R3 premium CSV unavailable: '+type(exc).__name__)
+        return {}
+
+def _r14_load_options(day,d,prefix=False):
+    """Premium-only R3. Live/paper use their own append-only CSV exclusively.
+    Historical runs can select recorded mode or read only CE/PE prices from
+    existing historical SQLite. No OI, Delta, Gamma or IV fields are requested.
+    """
+    import sqlite3
+    if not EXIT_R3_ENABLED:return {}
+    mode=os.environ.get('NIFTY_PREMIUM_MODE' if prefix else 'NIFTY_PREMIUM_REPLAY_MODE','').lower()
+    # Live/paper prefix is intentionally isolated from historical archives.
+    # Full backtests automatically prefer recorded live data. Paper data can be
+    # selected via NIFTY_PREMIUM_REPLAY_MODE=paper. No same-trade source splicing.
+    if prefix and mode in ('live','paper'):
+        return _r14_load_recorded_premium(day,d,mode,True)
+    recorded=_r14_load_recorded_premium(day,d,mode if mode in ('live','paper') else 'live',prefix)
+    paths=_r14_option_files(day)
+    if not paths:
+        _r14_warn('R3 historical premiums unavailable; set NIFTY_OPTION_DB_DIR or NIFTY_PREMIUM_REPLAY_MODE.')
+        return recorded
+    end=d[4][-1] if prefix else '15:30';frames=[]
+    for p in paths:
+        try:
+            with sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=.5) as con:
+                q=pd.read_sql_query('SELECT timestamp,strike,expiry,call_price,put_price FROM oi_snapshots WHERE timestamp>=? AND timestamp<?',con,params=(day+' 09:15:00',day+' '+end+':00'))
+            if len(q):frames.append(q)
+        except (sqlite3.Error,pd.errors.DatabaseError,OSError) as exc:
+            _r14_warn('R3 historical premium reader: '+p.name+' ('+type(exc).__name__+')')
+    if not frames:return recorded
+    q=pd.concat(frames,ignore_index=True);q['ts']=pd.to_datetime(q.timestamp,errors='coerce')
+    if q.ts.dt.tz is not None:q['ts']=q.ts.dt.tz_convert('Asia/Kolkata').dt.tz_localize(None)
+    q=q[q.ts.notna() & q.ts.eq(q.ts.dt.floor('min'))]
+    q=q[(q.expiry.astype(str)>=day)&(q.call_price>0)&(q.put_price>0)]
+    archive={}
+    for ts,g in q.groupby('ts',sort=True):
+        tt=ts.strftime('%H:%M')
+        if tt not in d[5] or (prefix and tt>=end):continue
+        archive[tt]={(str(r.expiry),float(r.strike)):(float(r.call_price),float(r.put_price)) for r in g.itertuples()}
+    return {**recorded,'archive':archive}
+
+def _r14_option_arrays(snapshots,t,k,end,row,metadata=None):
+    """Return CE/PE closing observations; no pre-entry or different-trade data."""
+    a=np.full((len(t),2),np.nan)
+    if _r14_identity(row) in snapshots.get('trades',{}):
+        records=snapshots['trades'][_r14_identity(row)]
+        if metadata is not None:metadata.update(snapshots.get('contracts',{}).get(_r14_identity(row),{}))
+        for j in range(k,end):
+            if t[j] in records:a[j]=records[t[j]]
+    else:
+        archive=snapshots.get('archive',{})
+        # Historical archive uses the same nominal ATM +/-100 selection as the
+        # existing broker; exact traded strikes are available only in live/paper CSV.
+        # Contract selected from the first available minute after entry, then fixed.
+        target=round(float(row['entry'])/50)*50+(100 if row['side']=='CE' else -100)
+        contract=None
+        for j in range(k,end):
+            records=archive.get(t[j],{})
+            if contract is None and records:
+                expiry=min(x[0] for x in records)
+                key=(expiry,float(target))
+                if key in records:
+                    contract=key
+                    if metadata is not None:metadata.update(expiry=contract[0],strike=contract[1])
+            if contract in records:a[j]=records[contract]
+    return a if np.isfinite(a).all(axis=1).any() else None
+
+# Frozen numerical model; no order history or external model dependency.
+_X6_BLOB = 'c-p0%S#l*wZbkQ^Zx+oR@KIYS>rbshroHPPyd;wYoD4Eb>K0Y`k}tv?GcGRv{ontxV*XDp|MlPHiJ#j)rN8-k{r&mxXFNVr|NLC*%g_3}zxjFo{khuT&li2(UVa{Lex84S=JWRQd+g0;^gRCZ@7tT7$KRiM9)J0~{%(8u+28!UUw&@!Jg-0V@Bi=V-+%vU&$j*VKUTZ`?Z4%@Jk|A7^oO(8Irr|v)~<6r=?|Xlsr={Z-+#)px6+%f-fh_I!@K^Nzx()~st=Xty4=S$ANr(ziLVcz(TA>opSM}so^|gwrlnsuN8f9VHJbi+G(UXZeyZ)cTU&ee?X&G=^{Kvo8NaBOU8^tWX+Hg)KhINETiw>OxqZ(&uckk5yHxkyS1F}s@1}S5zJ|}f_Lyz``rU>VJ+AJ1@72umm$SaBPkmsl*1exjl9y|}y#6!o^SkM<w=$|O&CA%I-_4$NS7n$4rIgW3Z?N@|vC1yGYoE2Psb5>4{HeWOkff@(F35ZFY1xStE3*w9cCn$WvNCR6QEx+sum92qhh;a^$F8H-T_x##+x+zn_1Yv{b4nZ<@|E9EY5MC$!XRPq_uj4O0(#L^>sY0$$rb5OP`z$?uU7R)`)NMc^7rcX2m0{e8{+h5_tvND^Zb+wwGFR&!&;i|e#{$Urr#h<TvZRKm&jhB%V5o+hmlN`dPT})Nz8WT8<)3MGbyWGdLlLHHfNc2-MWbyH!fwUgKJIRLSMFPll(6oowVt~J@ALkny+5;gfkW0KC2XD`>H->**_KC$G7R}^!$65ra#h|j`n2hX+7(CrQlT>Uf1IROi%bC?7oT~txuDhme~)Qtee%FEd5XMGE$AGeaaFvU71UiZpf0<Z|D_y<T8DDb`4e5tm-<s4tb_a(j@oA!L7Y*SxeuvdNH#u?_)BWX16?Mt$O^hlWpvhNt0w~%7Ro~`LeCo_*R_c()A8g4yeo9PS2#NtyLv!tE^t@F7vn2WU}s(re&qhE)(~?Fk$a&ldYZ-rs3%c>+daj+3vapxt!d()*{m-N4e%``;$fdfh-mI0=Zi($(*%jmr!NKJNBc=CwKYU3$moRW6Q_r^Gh1Ba#<>C$ot7~OD|+mZiOgCenA%`A(4((%U(k|tVh;cN=2_&raBbS*^a<QDxQaQ%_O0Qvgrf9)^BA=g1DD7TTWF+vHJyK@+~1Cc2N9U<;c=AmL|wz%V;XXQFM?Blk~nSj9L+m=wmmeNvEM-WfILkXC_RXzckbbCPZ<{1zBp?O*DGT2lu+N_bf|ROS(h6A*;CkmMm4>QZd~KzM^Jt(Yu_;>P-Q7xnh+hNeb6>WD=+T_~TEaBuhSqf-C*?rda#eqNHz=k?y;#77qK0C`rWeaFSzP#ZHe{>YylQ%T5f%bh#)gX74h=I=w<red7}J$3@RO<W^^dnxDR|J}WDck*^BMT`Ksvh4xoIYdquITaellYiwd<t2Mm@+{_3sS4^V%YhBPydmqX^Cl<D~?D-XpD;QLIDw8E!enlB%@jD@+63D7IOm(3v`Wm=$WoxbdJk5N3nVwG)<N7A)R#SlO7X-;<LSzpWL@3ZLE%$I;*1qc<6tBy#ubE3y!#?z;#8a;@?#YtLNy_BtC3R^txr()hf@2-H^2(~f^@1=d9wpAz>*%7CoMh5Oz^{C^ndD>nydzCYr}~h+?=EwnzJjEzD5O#-r8IB8NRynHGJuI;SMJ(ANRwP8lBPsjo;r=a$$4GTxxTk5<+gPSHmcs^S)rkX))jNgBKQ93CCn9C4ji@RFX3AnxRlcDp&;4yu+^U<>VD^$<wXiHDzzI=gS?84OVOu%gZ%v+hoBr+A&f$9Nu$0weQpWBs8#Y+je^q!`6)6p#DQBGoK!iDE)>s@WxIzep5DQpT91GI?wKnIuIbJdQRdNsj&KpY6us0|p1Xf9o)SJiqSRpc=Kz8O(gEv>NVpXrI94sBv(={LR6e^?!LSd~X_Wn>y`9`@=eACtpw!o^9FE<pGY}>z=&tBPqp*~{hFqkPvg&mE?)LpX%b1rYe`&60x2A7VbtLloGN=_7bqpdeXxMUT>c(+Sg_1k-nzB}%)KE{R0A{0M?b+<3ibY_%^uadd3`;6M1R8iF<ymXb+HS~?bh<1KK}n@q_S}QZ8yJwHXBw9zNasO)PaYOa*GDQsMxG*Zz`QD}wmTvucP{I-mPgRKv)71Hmfm&iGp$^(6#DFxHSARHxZaUpg|1a8nqEfHnf=645Ji#jJ4K{4DV2G0%H#6sdg48PFQ2k``up-DIs$!Rde3E}&jfvwV)98qb;=S4NuYijo~D>Ga8xXGAyU`<xyJVc0i6m}<oi0BJoZSQyGPwb-gK2nq_2o4msW_=6!XoV20}>0(CI5`r6Qo8OS>hZokLMXLax@Ur*FbbwjxuGOB)wNw8tYVh?3`CC(n)%kNO7{ID*Ok%nkDX(m<~v4*hBTb@LQT6eKDMBOc5>q*)|73KZx56x07iH0urxk|k3(RI_vG$}gv0a}xWRA0<<7q7Y?=9F(;9U-cxC39Hle-fPxdS4!d7be;NTRx`IH?<~#MgKbiWa^*&4oD?xDSSwSh`bs^?o{ID_V#Mk)oENUNbIz2Z@l&(rQFEb0Csk86K_dR~Y&e~Nl)8-l_a8aUf8Qvxto|-aA9%Cg?PF_D237x51i{v4EA7t;iFiPz1N7JAY?clT^Gfc;*C|DNr^|)|)4vS&+viSQjnWV)hkk_)K~}4duk6v+ub{7ym6St}bMTs#fHz`6TTZXILfzW)Tyl3rmE@7q+7G4ps9;Hqh^qA0(<;Rt6ai~=0Uk>9+czjW0U1q&)QW#r*43f9IVFIcw;o5<Q!n}~|JI2Or4sVl<6}P|qAA&Er9sO|>MS>QKpD?e$c1YB{v}93cosPqIp(ZXG*>rzQ$;ZnNz|2#P;3xEx#UwSFO5%o*AWiML(1sRZ)(6_zl0+HE)O}V!cy1DTA+I<#2;N*2xaFh7g6bm7#3Agre&q&=#%R0UD}|dNjggJ%%IoOL+qN&htBj<B^ybR^zx=7eF-VG3^QG9y-I)NmY;M$R!gQ&$&;*Fjv7#CEy<A?&@UQe%^N50sDVN|g$`V1^3bv+@|iM&m43;(cJz}wm3=4*I>yLPUWZ7OrR+(b^VkHD<DAcH(QG$51b?ao?+!k)-l^zuC^~9+{|<#KAwF^pcW&89v}w1<c<ijsuXB+Q>#O7{N#gQbuCkqj;+BMOriM;-Un*^tXw~e7sV)jn^h=Z%lgsbSR#RbFfp$@nIM+*yMX?tS+lkEeIv?6~bBwLykiyD9TIz6Q0bA{p_PI>S-Zw5;IhR5osYb-)StmrA0K7nIK@)WU{*ogblLeG+Q1seqn|aA3844)Nl;5!;Z{Ayhn#soGRU&yZJ%(a)o~PZ=<U;PaWDalyy=I#1#98v0$dfMh(j8;emO{6Mu9v)=>YMa}qHG-JukRR?PmeBzPPXP5zv6>U$yhE_$6N2*v4m2Y)*RF6iKpFPg(DWVO!?|P^IKNpWF>sLo~+N2izeZwLM4TJ=N{enx2)V=qGFA1l+v**WRXD**pH;H*lU^V%S-M}zK^iQ2?$EA$fZ!kE`(ncK<?bKa%Q@+PLwh8CW!9VXnvLmPS%ZUR#Lo_&13d;k(L?15II-EDa+SfiAa9WG6Yg-g><t2D=(K~JqP}>G=1h+$+>dT-suHw`i(2?iWj<d1pW9KIh-pu4HBvi=}kDy92F*Oq;$9GC?sQYP`m&Bs+H_Er^_Vcl;&_zgOKd$V~h5PjMJUFmU2)GToUEp^K_l=Fqpki{`LFx0c-@G6(mhBay)5&&6H=hDh=CmmHpBc8FwW8AUUmh&6!Zsh#q<+C|h@K$dJ@c3Pe3Hdx=4*8F&HZupWure3m9nN^)aQ-{FtnRXw-#MdAEz3cLEDo2!^c$u00i=Qi)$JGX=xr~j0d#sH8g3vyCDsuY||?ErvCVDz|3o&95N46_K9Y>@*Vf*aW;vUFuXy3HH1B(t*$5C|Y%mQ_&X*=2romnBeO>xwMNuIcG9?Nbt%<`N~$hcXStg^I5vDDC&cG--CxO4fhyRM~6j(G3CaV9=IbktY4CxS}cT%~}f4Esz-RCeK1cpw@mvnx>9|dSCYm_Ab2)Nknh@s}AS}bX$9}j%$;lo3t~FBBBrS1b|#`0B8y)o@1}JQ3RCl(37<rLBA;@H}7HXO5QS@3Kxy6mlpTxcBx;h*8}FObRm!fpMLFlUbqiEeCK|>{?9+<hIyKfKJ-<2#FEzlCAbaH?Ox!&F9=j6^fQEtqHVVW&JaihWs@ogHvNu3$sks~t+X;yAjt&!t-rV@RW)k&-^)`~%C&j`2$f{m34JB?rocZJ5UV@#L?xW2c2Sg@0Cec<4PduR|94WsxYS`K%xTn7C)#_kP`<eXDi9;UF~66mv82(8JQZ0fLa<aVET9^apanSeiodJMNF?ucc<2x2&Vqu7frO@^(B}<#8gd0r6eo$=`BfD3g#v7m&FPoy6Pb0DeWEHa8<1;72dpva0u113zZWN6`2@I1l(SRwq!%OtmbKKk4!<T&`Yzz~PPL(I&-+<5aC3?}wxR~>`;I*6&nh;mV=ZgiZk0?Z`itKByyEY42_3JZxKUcy4(Zs^BN@1@1{C{_ztc@N1B5Y}o+y0>Drfq;BfR^*CQg;qO@B;BxaQVLe<Y<q5V{<$w;ST56EjfUB&k{Pm8PPknt?0*eP8=hdvpY(6T1zlCYPq@Z0RZn<zM$B=+K_pBdL7*+;Y(5=}OiW16yi2Dwrzi9o<2?j5lsNAOTW~PLPpkxDH95=&e!tU-FHY98po^DTR}(q;HU3G(bjO&<6I-IKz#LRv6Ieu+WICnJ?{RM!M0#1j4#zH*{Vyd-PD0<t#tgjo}*uL$dIBEbOHzXvUYmjtss|4ATDvR7Q)A!38V*V=KoL$E>y%KaI5dr5kYNnsQ;21nO&GCFbD;SSjgvKffnMmm8Nv0RlUqvO807ooh{yJntIYU%!~_S+9dQO=<1&e9j4=Po=df<2}BLQwI2fKTTs~_4AieH<`qYS^ms49awEzNwX_?x-?BUKq+o2Kx>VBnjq%1sMpJ4*gVHtkB&NzAb+5<2ZZCFN@Rmdg+f}1W$FRyaNy`V34DFOabWsG(nJ!ErGz{ykkO))+1Q(Qj*j5ck;zanNn)5!OY0a0Bttp4EqT{{EF6C?%{p~iUw0~fddmYcd~DFN3z=@!Z`{t}Z7pPVGkTHN^$Qi##axKu!gb?*8~{LJObPINR@VnEB4dd=?Tj2<nYEHVFBtW{(eQjelqTh(=-CRTfg2`3&#w5A8No@Akq@#I((Td}A<OjiI~Syw2puAH8!1M;KF}ySQKfnPbDQ=0{Sd<FQL5n@dsgFQimW_tCQxkG=9h4%;2Q?P(V_YzQ^cL?pSH*PwfY3)6MbzlU6m<MjG!_WR>J|^xf{7r&~<~7Xx_*p@tSmxH)FAN-ng5F<)ZYelWf`5;Pxx{JcW(ZFO35+GZ5fgCVnh0ZZ?`55k@()!~Sc{vF&(IAK(*GGg`?92mM{0R$X)6xEuuo13-r!oM74W-i++E75W?uIo{A5l1RnsdI1m-+3jHU7Bei01og9Do7MtdJSgDNZ%Zo*$~tvqkS~~i!J5BToj`^!Tt2DsVJ2x}LMM2#m=e2lKL#9fwQjWR@&-o(NrN#}$fY~FaXn4pt}i+S<hfZ+1){RhE0?&xrc^$`HPLe`U|Bxg4xxEL=M)~d{Cc8JrgQ^TpF-$*LwoQzASMGYpO1l(mMd$TfZ3W%biHvuV=}Bn6}s0Hr5jlLPSgOXanH}?o1a_|O&J<>&OB6FZI`?(>WW@t2>;3rIY8hZSk?+q=`i8NQ0@-2UQ=Yyf2~2XCquqR60N+cB@W>MFs;#{(UGt1cR~Z2ra(K|jBa->57v}|QNZZCeu-=Q=7K1s4<hEyz;~8!PYQ;z9o(Zr;eP3Y9z`)HAgAP=&lD*1mTQwOsNp((RF$9-v}n;wb@Cay3b#w4Tfv;Aw>#l9Y3PF~rc?9EzfBT^C+Nh$^M=kmM2)O!H_HGmRlk9Nn}Ch#+_<JR%rF~f8Rui;P<RBf2Mj^au;#Iplix`l;LT{(uAZBI-2<5U5eVROPH6sQ&y&=o)R0f;0N%}A%2Yz=!MK4eV|mH<pgvJBrDK`3hTDBR!K(m^0Rf#+UrAK-Pt<{IQ``hr%L(W1Qr2fyx-Nvb+wMq~QqTpf1WHgxKB1v!R@STcQe;}bLa2S`Yh=bSx3Vm<Wjn2SZbBIlOu#4i{{0Op1kyJtjRnsjEx&X_%=KG9M?+`xD}siIvPcbCJKT^{U{MNL;TfvG*T%s>!@!EQmeIK|@&JB(HtC$4<rP(=x~Fg%zz?0^ToQ{>d?@m805tUf-0>+29-`H%{B<1QQ&N0tuVd3yu6^E+GNNxC#%RzCq+J?Hye;Z3%n~2b<rk!^M9E*rO_R>%6)6J*pcJ3dxtwP*U=>m}7}FU5(;3HD>8Gs4z=^_Vc_C&AZpc|BU~Y;yDJiF+QiJQODdLfl)%RYKG(epZq>kuc9Qp$|hfTF{((XAFj!nnf*BiFE>(eAg8q_BlSv&C;0rJs*V1AKLuXj2vN}EWYD)7mCnl!3Kf&306!3~VnU`o45kd?~m1k*|mx#ODD3>p{p`!9nq1d1dF0iCyE;Gr>RWTXLAz4K)tG#AoQl%ySyagse{jPiwgz141fo8oF&>_u&wd?7C*FgDgGhv|d1ZeSN1X_P@qG^y$5LAGK{35T?fN?p72ZRG*(lw4+H6OV5*cgeq;72x7KFbK!)df@IFu!KBXtyG+tKEu7;xHo7~Huo{2?XdDeK0+lXzIw5J;~?b;CWZ8vOq==4PYFJb@EJVO4J0!}WU|T@Lpledjty)&kQE(_;+=0JLDsKQJin-MrQhb%2x11QCe@W!AN?es_xQiBj<Qo=Y&KzPQ(`}!tUWnMDE%IVQ_i2w_kI#IoBWboeFUI~$y=fg{bjvArpeM4G>sz02!e9QZs8DX^i37ldGt!tP=={z+CYVYva`W`drafcF-64=))tCWC2CW8lIO=W^q1trJ6#+-3&dTz^gr`P%G_joK}Fl6@%xTgXG;B*N5XU><D6TZkZ#El%pUb{;G42EG<xd+i^~t3ikR{@lKNHen3E7nMZtRJ5i_LOfy21MxMiT4+c$G9jqzG$ZkSQppT16d08GosRI`d6Be{}&B4Y-PCCN{E$+)7oEq`4f$P-yZ=qOIei18o@r2o$p@A!eJ0Lkw(2WcIR=t{^~Jok5^LW5^<WdPbCnz|w?rdw#hEt=&Z{veg$a}2h5IbhP{1uC8DMtKyPu3S>|&_I)o;O>sOtPH~|1OkU-IqecmKQb4ak*jUq@5l+L7TIMfOSiEyh?z4o2163uOmado(GBFsUnZhswBzOELm=9e$JBi(st2Hz(uKma$lxQ8b6frcBkat21j+{(h3@uSBdoA|kytiboyATOymSTl4P(_H%nvq!))?V6y^7J!^)?@$YCC03SOf~w3o@@6s)g7_iShz11;mM$YtJ|;laDM!+x<QITgl;Or~;ye8t0K)JXl}4@~|4?Zgt)e8v-9=LdZ#$Qt}r@0|?h746R&~8n9L1K9z(m-+7!6q@c3LHKPi6lkoa8rRYuY0{0i0;#(1dBx}pN73QJjfjH#~bf6aqO&b-}_$zN^sM0xQ1k%qUq%#|c2k<I|YPqqX%30~*DMnv?-0<T>oyxrm!_u;iS>>5t66idrrvWd%z@*@UU?@It?fzb(phV#%0kEz^co5vME>A-`Rr;}3n=1lC!MX(U{yEd?EHAE{2#y&Ay=z=h1n?TNI*n-@UG2f3BeXSIwjH*%?|^n+D*`iAQ2ef7#>`$Ln%oQ?g5;Fe$<MZrezx!nC_YREYFa(;v#dZC(7CN&k+EiOHU=gn0i>5BBFE2OmT4pz?m^Rc;!iJmS%w|Sq${M@`BY?y<D<euk+vKR6l|EfaVH4UR~}RcCI!X5OeDuF!|zoG(hX`zltE`pMUa+`L`7+Ju(4gy9GQqN(_I7pFxCMfE}>!!2-1vptgGs*{~3yXqIcdHi<sjhF1gU1v7jPV6zdtNmwbQg=$AA8Gut1iCk)X$8j7&~*avx3G^Xeu3K)f~Ipb@ArNLnhfH6)6ef-`W6V59aQT{G{AN^sDOXR2>&?y5N@9U3H`YL^hX$88ho^Y#7kU>G`-lClQKmQycV+AFj3PfqvmM{7>nJLqK7ZB!5i+ay&K&7zRVeE?R#d90LRIz+Vr9{pfA0`5wY5eVxv~0iS#o@1y)O!qNLRnRwVZm90$^y)gy?gTUYB!)-grHw$tojRagre#N)|^=kNBi0zOB3@da^=vs^20nAJZ6xR1pU^jk0A|UL=)n9z#jesqZp%*Gv;-mYtD0z#sdIEi2>KwxBDhdmAehv6xk~)GY@8@WMc-GAc68Rw*vnh3~ngm0eMoWdcle~t$gN>{)ttTF>KHuPbQ^jOJyS1a`Zqo!uLyNk>@XTn&36`96V0I0VG}jk#c`cOFYRNUK#<*-dhvE%rdZg7JU~C*RMkRHk>nhzF<=UL8a~J$LViaf0@MDhtpS#66^`IV%Iv4H(b(58f_y0$T4M*oxdI>qG(FXv;k6`G=Kr{0#kPluTdYr=&cqi;sAXJWK&n#PK11NSn}-X=|1#(CE~!k@y+E768YW{R9%IfKlRNC?(0fiuD6^l{$Q<&{@Ov0Xrof|hJTle{2{!c{-(4Na&*1UjXa*Z0)tryj^|V3JWQmrU5-k5Ctbn)yaB$zHqu`h5#IV`$VQgONCe|;$&D$}YY>*%2u}R@$6l@B43;Q!icw2F>szw41%0c<+{P+dPurgfKpHDRU|3o!8~2O`7y38;{=*Hw?QqT4Q%lGX>mR-}R@KxLa~b&z0J|;gB>P?46{sNn939(!EHgON1fj&xu`|TU$?Y%Gvaer5K7O#AWJLcq%?jxE$X4iy?JtMpmoI^0c~D-%kJ%3I(1LykvZ(%<1NJAcFzCb6`kmC8)2N1yv2xg`UVn8DFGfkhq%*%ov0pC6{zRfm2H~ui?@=bW-bV^b&Sj`6BkTwECdIEa-oG2)s_$=kei8MGNAs77;MH!N4WM$F2xw$$ow<=_36f3#`XKvq_~i9;+=B5_zgTe$+yxzyLsAN+&Dcz{R@lnd!vPb*7`uXWg2sIKPFk-Z1)np*EgnvXX>L&TdoYf2<8WwZ;n^UlF6o3`rIk0h1LBQ+MRW#J?u<go!^~*ge=j<UHE`M(;xY1-MKEwuYM1Li%T2J#jG*)PW0M<9hkZ;As`GG)>S_PBl%=-@bBKaag)7VdjEzQPLf4_#QAfN!7H6QiV9Ef7&6yhl8H++VuHP+BAcJw^LK%po<_dy3pC%-htw5}s{7#wk%7r>Ix#52$3cqxp4OVn!tAj8)mv-cwE-C#XKcRvQ+G_T>k^3({(l6wfN^oL^e#79G7R`0`3Nd6RAR(q2P5IN{&ywRJa<%=j{3$V8zzyW22mm~95dqp=U`!myrvLs{;f;V#)xdswNpBS|{AcW>SiNwmi0z1dLS(At+O5)yY!Bkibx_j*(OCoKqzGk<gYVPtc1XHp2}!8@XP5ejCLq*SCYUnI1A%9;N-PiC<BF=ro(CBHE#`X;Wj$u%XdO{|E9=ezfodVq(g5hp(sB?vO>kQ^HUUmuYki8LSB1W@t;_;<+CEn2K^_6hg+Lm(e%_g)PzC8S6}5FEf-;yfnY|l90++o9ydAJq$6}E&u83!(6^bW<7Efu)_a3&eH!4CkB{utDbEF-zNr0E&1v^M5$+AO9EPwso@XmLa3~m#44&AU-%MXY7x(@Q7wAV-rNd;!bM4;lS55mfe1U)D`faB2M(9PE1R4=4y$M-lW8LX6qaj=DD{I5z>Hrr-;@P-dqHLqCCsn`G|S`(g|G;1JITC73~a8$q_ZA7W(O&&yh4&+n`R@{785)K7}d@tZJYu<<>^;%RGu$T~<Wv3C8*eg(Wj5%KrazN0sC}<$-QLo52mq92?t*@NAJ%G{y=s7Dn4;d7>Ws8cO;)HfQ8oD6Qj6Abvk;OHS0gZP@0|EAc;e6B#ammrtz-0^w?#SoQBL3P0q1d@&r6k?@u;Akvpa^2gaK;Q=_}dam3=;4)@b%`5FDs%qh0f&U8T;0QRDk25A`LEY9vLkUio^O~@R$!Wqs;hHgyIDmvr__k_D-*-0cu`BK)~>Ay;X@f2f*A9yAA<c_kEa9Ev)UOD`yaeAG%jG8z|MtkkY5Cw=5v+J97kI!A|Gq1AM^9A3IKqUlNZ2xR6x@)H!ro7sP|Yf52B@t6ejP^-$G|p$_P?Pj(f(behs7X3lR|6=PnY1go&(#MH<(=o0`ptp{)41+xMp&|;Q+mzV>)U{_*?TdP4OV&$+j7Gzvgas<U*J@f|YNYWmn=Dw=eABJ|c<N^gGY5A;qaUgDB-wmp3%Ayy%4vb8N9(WL7TT0IqKnX>pbm$%wYnjtwLZJo)C?o2*hOsoIGQKVU<^Ijk{CCPz7Hh<2;BrUWoY+A+6rDAS@eiU@|KxWS6*+)>mY=()=mRD$2e~g9L9`hq7oU!Ry&DYJ({x-1A|#+h5Lb0Fym_NSVKn-@PPV{%U8y`&)_zOr(QrmZ|4`<2KwfM^X8Yp@1&L7!)`d@2T70h`CAN+eY56YYz;-x^SQNpn7+>Cp#0N6AXo7(xtzX4t<Kt4ET4xYN$B2i_Pfw*m%D-vx4fX}}3%-Tgi?p6)RM1}?d<#rlWNa`d=4=t%`vO8HyX-X74(4;S*L8GqdYUn}!fW05AW3R0L`qR45CRaf(fQS9>lNn$#8t}FCj*J?QtUy)Y{ZsNCpyb30#U;v7y>rf_aVj9DH?M|8)4Zu>caF)2TWhFZZ`#wOAxtprvDg8ZC8|s#1dZ(hc3HZIMDgrXgjkabv#JP->Xjx0y~J#Ssb`dgj9gFkf8-u=cGUea0u2j^Dh{EzK>far{MNrYwRUM1L%05CL`S+QoKKV1KM+Wx7_C;({$bBz-9a!(809Kyhth$BV&3*&$3&z0^e9y_5)ECqmF-A-Ch)5(&lz{gzhg(Cy51Ne$81u3BGdW3Zsm~W34)v?|RL@ZkFG&Di}~k_Vxq?(;=q_9)W{@E%5p26C21^K1oMPxUoS@vkbpe|BjUylc9;qp3hW4h<H};T%tznf`R~(4x|8E-PahG6vV<7=>x-{0?!phISUPL%;xURP72c4+>Ma}-FQbq1`MvSk~^SjPmc$hHfe`K4<^q~(FdE&_0lmum_bOQxE{y|;@}b3$4os~aLcHG>%i852SJIr<0jb@X6=X&Iw%MQNti<#o10QF`ciaPvG}xi!N$f0T$jF#pyHux)!s>j4E_f3(Wvvq)h8ZyMxB^y5iBn0o}~z6C5#Rj6EKh;TKsHABUqKs^fN~4iiQMCBKU=yL?koZ;6)}mGYgdd4yI?^et$KD1}<|JK)u(c0L++T<z))!t-QF0OWG1=@bTVGbFM(wh~gD6v~p|78vLxvL_HSIu6#`*G~(>F@Zt!;mE;z(rTK8M0}9Fu@duj%fo>^UiP^N&fH3U(kc$yK5r^!SDd!eluy$S=dC;Ed_bV^M$#~6V7%FP{LHeg`{k!H~26GfU@WtLe^)E8!U@)i!KKQ&c{~|f=0c_{D`8fEOXhuTW!v>fyX~@3Qp4hW6f=Yk1v_`q;_(j-5j3ER10$G!fhNNz@1a*Bl5Q_yx%-?}sv6Nn)EdmtzCd(uVNb_uNfCPeXzFETR^GB`dHxq8f@J+j=Fs>(p)*)(jD-{q0zbqjETnwV?io&ob1#({YkWuEnqA-xK1I>hIEhn&t_<I>^wwNZU;}owqePo1jXGr;H3Ij1IMvwqG4|rIO4T^_#aj<B9?{1(MXUw|>lisj{zftzimk%aP=ZTbyHm=hsY^;<zxf`ngl@Vjc;_QaPP}ASRz)K30x|<R_)r^<T?N>Icazo^09_$jQw1Sk3RgUeksP&GF1F<F9WSRF$`HU9ZOM|Ur(h9vI<4jC2?Zl>RQ<88^#&?6#i|tb-U-!+LPGUFs0owM%2&S|EU<!s?2F1r0D0n){FkP_5ly+A80D~`txD-z(>!#Bh2JNuHnt{hAlzO8#LAl!%6x8^_6wJz6g#kAS;j*1GJmx`lprnB?J!PFd_QZ@>-P>XTMHa!*1Q}FH*g2bToM6i%Ja0Ng#tYlX(R+%s*ZxaRVL#!gU~q#9)P@{w^qnm;nsl3D`(uwumRNV%-fUN;9`~MKcAAWwbKD$iUMFMp0bmGdUWUYO?Ac_05&IVDc<gM?<{)Q^0is4b_pxRZtu38)#Nvk!aB#XZ?ZMjW?YJg!?0|~J7Kt0{PK}CO2c%YlYb)JcIH}$Q6==UmxA+)6lG!8E%q=_IRfY0-(4+4gn+!pFKz{Ssj+L%#jZKF1=b38+a)jcpFaUJ52wCmZL~yX^!9&3>PKgg<ekbOE@zduGlCd&i1gWg7q>sKoE;5978#6+eeCA7eB(oqjOK15iNzsiHQ@BSaXDCTF1Zoe4;S~f~l|s)Y`e4SN$sZT(^+OGT@fH~#eE@&)&DQWQDV97MCKeH<f~0gIW3VYiB->dBj&TiAosT-FqXk6*lzyA%+d_dP?U>c{GUtuEhK@h5yfG+~Q3Er975n#Os2^LBm+}_s9CU08Vcz@o5U@Rh&?iRf`;b?}%9>zr0=&J~oufC%Jt-0@^33R`DU*U3BPhcgold^RS?H2F*3@(AAV%+k)f`yv?{W5w(Ck=T-=c$&Qvdo0NVy_gdgs?@nTaN10u?fueyA<e5{Fwm0*di_@nL^<o58rWJk?zy9Dsi?EHLwXL4Ld=85H7;A;J6|U?`OI=oFY3xJB<65p0Wf(qntJm$WSKp#e*+)S0$|P2IqLVe~5g(P9JcVjuS$K?|I7HPIuhaCt%CHSVldtt9fSvtwyXx{DE$p^U(dg3=`xX|~nI_Ij4QSl;A<tlo^)fsO@IrW>M!g9flW*yxxcj-#o&3nBMLsxF8UjGaVm!4<s@3xlXn^9v^1s@fevf-VpwY-64*ojsr&3q2}i<<uK4h*G5sO{F~6==FT9XRtd*AzXRqxWS$Vxj<$4Sg)Q9(CZZn6p_ZBi3dyL6<I1+h^Rm_o|iNBk^@ssh75E2@2wJSnbfq{CT}Gh4`a(8$tLxr8H~tRWQqAfSnQ}M*JXz-f56yql+1vZJKUhL!-1LXPU4z!PcEQKl>!pe>2^Vyp!pBBY1ST%onA$ywnYPjzE{%T{)sdJ4zIy+D%af7?RbmUB}f3m|9NT0AN<H{^_HZM!}Q35ucH&$EDXRmD@ebVrxIKNAV*nRn7+mwv5OPhse!5aUY=wlpwZybU?W+FC4Yc(B?Hv5=Pft4g4I@9y_l;{m$I>6(_zeH!0&<mXW828ylR9BZ*7x=&e<!`XRuwQWJOW+Em*{Phx~BC$pRA<3^vooVW}Jm6vb4A9lmY8C^Q6d)~Gt^zoOuy_&mxKZ}4CZ_YdX<V8vnG*`7fIx|#YqHEW}dz>2D{<7c*|3nIxrGPqMLhEdbgfUfJYK!}Z|c10qU#8^z$mH+}A`mU|A*he|yhCJlXvVavmiq=?k)KVr3#)+A{20Pc<A3B~dWwKBJbR!mmY;@&RYiym3Dj?gp?FJhM7(o&cPIKfVb%WT3o(J0=7_0nVEU9Y_$bkp@F+*)Kxx`8%@r9zuVNK{{z3ztmm&EMAdkx(%!$~pr>6EYihHRE7Rx}T9nORFc240Koj{^4v(Tt8N`=&Zu-^yW$8yFnO4Z{8ITYE+v3@*!nWKL$fD46tQ!s~|ps}}^5?p9$tp^N}dFBMD{5|XR>4vxbc>rg3BM>C5ac}<zCH!H#?lstduk-rqnSh)t&Mj^jN13VK;XP(vd_Z5NF!(G7@34xV7{D_6JIf(=XHQzCt#e{zQy;L&US)hLCbj{P?ytAVQ_zqymb?7a<7fbdo+IlR;J#Btw6$O-0Gy=A@I~fLCAtb3#a+aOnDbSoT0>RtI1+ipy3XDIY`2cT_vMK0sXe%NyN|$dK%t;`{X4?UcW@a54tO*0jg=6J{STaJxpc>X=t#z`NY#`fV>cGk!;w`9^N+4lL-w!jYK+63wy}Tj5ydjlAB3aliVhk%}SIX>?Gej(PlF7d!mMnqntj&82Mdhgqe8U70ibRxR+}bL`<RlY8u!yAbF~Sf{MT3&2eX+Ikb*h}QpfV6W-iR$PCoI4_UJ&3&OlYy@AYbIjv}9ozXt6K09l&La%;G`*+eW|P3~3hA<X3*|DV?d@2Zjj>PPvl{w+jHo7g^z;U~vLq8?9kUDrn4Gd}E{2f8EiU@s#?J9cGjqW#QO6x~`}!D-FO%G7-KbNJ~`K!7nw)S@^F*%FQZz;1L#JeLn$-;qYmALUwxH2@RN(@)%NQC^O5WupKOS0K2ENwJXvNt74}e$mQ;NP1-5sj)2R+%y^(NFYHMneSw0mA3&t+J}T@uWm4`&s!W46cv@Pt08;*5Y5_58SA)O!DDbb-uT;RH=<#3zd`asVWu|sIV~neR7~ugj!HO7Z3S4!$V_t!~1KPXi+=oSZxOa+g>;gSg1Yg<=41WZ;oE5j49*)9J8K2D&f<U^UNi4|(v5P27KWP&E&k}=@FkqdwngxoNtr<j*2Tfwq3&KU>?Dn~#`Xg0hRWZa#N@VGOXD33>nmu9@7|6P$ORVyZMX(CtY1LoRCC1611q9QjK>f6bP0|e~*oqZoxh_Et-k7JE<vc6+y(V>7=-?=&q`b5E-4%ixRUrx^{?c0cQj?hDtFdF7)$U7wAjNv_e{o1sr4LZkZNc+KWr%Odqb8a#7Bl?%eeJYyG9oGxbh>Qz8OHIS|NKAt)vY@'
+_X6_MODEL=None
+def _x6_predict(day,features):
+    global _X6_MODEL
+    if _X6_MODEL is None:
+        import base64,zlib,json
+        _X6_MODEL=json.loads(zlib.decompress(base64.b85decode(_X6_BLOB)))
+    folds,models=_X6_MODEL
+    # Historical training uses held-out calendar groups; post-training uses frozen full model.
+    base,trees=models[folds.get(day[:7],len(models)-1)]
+    for tree in trees:
+        i=0
+        while not tree[i][-1]:
+            v,f,threshold,missing,left,right,_=tree[i]
+            i=left if (missing if np.isnan(features[f]) else features[f]<=threshold) else right
+        base+=tree[i][0]
+    return base
+
+def _x6_features(row,O,H,L,C,k,j,peak,pi,at,protected,previous):
+    x=j+1;g=C[j];st=max(k,x-21);path=C[k:x];rg=max(.1,max(H[:x])-min(L[:x]))
+    dd=np.maximum.accumulate(H[k:x])-path
+    def agg(w):
+        z=x//w*w;start=max(k//w*w,z-9*w)
+        if z<k+3*w or z-start<3*w:return 0.,False
+        hh=H[start:z].reshape(-1,w).max(1);ll=L[start:z].reshape(-1,w).min(1)
+        oo=O[start:z:w];cc=C[start+w-1:z:w]
+        return cc[-1]-cc[-3],bool(cc[-1]<min(ll[-3:-1]) and cc[-1]<oo[-1] and oo[-1]-cc[-1]>=.5*(hh[-1]-ll[-1]))
+    sl5,strict=agg(5);sl15,_=agg(15)
+    if not str(row.get('setup','')).startswith('CORE'):sl5=sl15=0.;strict=False
+    sign=1 if row['side']=='CE' else -1
+    pdlevel=sign*(previous[0 if sign==1 else 1]-row['entry']) if previous is not None else np.nan
+    eff=0.;opp5=opp10=False
+    if x>=k+16:
+        eff=(C[j]-C[j-10])/max(.01,float(np.abs(np.diff(C[j-10:j+1])).sum()))
+        opp5=C[j]<min(L[j-5:j]);opp10=C[j]<min(L[j-10:j])
+    risk=abs(float(row['entry'])-float(row['sl']))
+    return [x,k,x-k,risk,float(row.get('pullback',1)),float(str(row.get('setup','')).startswith('CORE')),peak,g,peak-g,at,peak/at,(peak-g)/peak,j-pi,(g-min(L[:x]))/rg,rg/at,(peak-pdlevel)/at,(g-pdlevel)/at,(g-C[st])/at,(g-C[st])/max(.01,float(np.abs(np.diff(C[st:x])).sum())),eff,float(opp5),float(opp10),float(strict),sl5/at,sl15/at,max(dd)/at,float(np.median(dd))/at,(g-C[k])/max(at,float(np.abs(np.diff(path)).sum())),(g-protected)/at if np.isfinite(protected) else np.nan,float(sign==1)]
+
+def _x2_extend(d,row,previous,reservations,prefix=False):
+    if not EXIT_X2_ENABLED or not str(row.get('reason','')).startswith('RAPID_REVERSAL') or float(row.get('mfe',0))<110:return row,None
+    if str(row.get('setup','')).startswith(('ICT','Re-entry')):return row,None
+    snap=row.get('_extension_state')
+    if not snap:return row,None
+    o,h,l,c,t,ix=d
+    k=ix[row['entry_time']];j=ix[row['exit_time']];s=1 if row['side']=='CE' else -1
+    O=s*o;H=h if s==1 else -l;L=l if s==1 else -h;C=s*c
+    cap=min([355,j+45]+[ix[v] for v in reservations if v in ix and v>=row['exit_time'] and v>row['entry_time']])
+    if cap<=j:return row,None
+    def aggregate(x,w):
+        z=x//w*w
+        if z<3*w:return False,False
+        st=max(0,z-12*w);hh=H[st:z].reshape(-1,w).max(1);ll=L[st:z].reshape(-1,w).min(1);cc=C[st+w-1:z:w]
+        age=x-1-(k+int(np.argmax(H[k:x]))) if x>k else 999
+        return bool(cc[-1]<min(ll[-3:-1])),bool(cc[-1]>max(hh[-3:-1]) or (age<=3 and cc[-1]>cc[-2]))
+    floor=max(s*snap['stop'],s*snap.get('comparison_stop',snap['stop']))
+    if O[j]<=floor+E or aggregate(j,15)[0]:return row,None
+    options=snap.get('_extension_options',DEFAULT_OPTIONS)
+    cls=make_cls(globals()['C']['exit'],previous[:2] if previous else None)
+    context=snap.get('_extension_context')
+    if options.enable_profit_e1_e3 or options.enable_profit_e4_e6 or options.enable_e8:
+        if context is None:return row,None
+        rr=snap['r'];cls=_research_position_class(cls,d,{(rr['entry_time'],rr['side'],rr['setup']):context},options)
+    a=cls.__new__(cls);a.__dict__.update(copy.deepcopy(snap))
+    floor=max(floor,O[j]-20);a.stop=s*floor;a.pending=None;a.comparison_due=False
+    accepted=aggregate(j,5)[1]
+    entry=s*float(row['entry'])
+    def out(x,fill,why):
+        mf=max(float(row['mfe']),max(H[k:x],default=entry)-entry,fill-entry)
+        ma=max(float(row.get('mae',0)),entry-min(L[k:x],default=entry),entry-fill)
+        return dict(row,exit_time=t[x],exit_price=round(s*fill,2),net=round(fill-entry-2,2),reason='X2_'+why,mfe=round(mf,2),mae=round(ma,2),mfe_before_original_sl=round(mf,2),exit_rule_context=dict(reason='X2_'+why,trigger_minute=t[j],baseline_exit=row['exit_time'],baseline_net=float(row['net']),extension_minutes=x-j,continuation_confirmed=bool(accepted))),None
+    for x in range(j,min(cap,len(t)-1)+1):
+        if x==cap:return out(x,O[x],'CAP_OR_RESERVATION')
+        if O[x]<=floor+E:return out(x,O[x],'HARD_GAP')
+        if x>j and a.pending and not str(a.pending).startswith('RAPID_REVERSAL'):return out(x,O[x],'LEGACY_EXIT')
+        if x>j and aggregate(x,15)[0]:return out(x,O[x],'GENUINE_REVERSAL')
+        if x>j and (aggregate(x,5)[1] or C[x-1]>=O[j]+5):accepted=True
+        if x>=j+8 and not accepted:return out(x,O[x],'NO_CONTINUATION')
+        if prefix and x==len(t)-1:
+            clean={key:value for key,value in row.items() if key not in ('exit_time','exit_price','net','reason','mfe','mae','_extension_state','mfe_before_original_sl')}
+            return None,dict(row=clean,stop=s*floor,stop_reason='X2_HARD_STOP',peak=max(float(row['mfe']),max(H[k:x],default=entry)-entry),pending=None,mae=max(float(row.get('mae',0)),entry-min(L[k:x],default=entry)),exit_rule_context=dict(reason='X2_HARD_STOP',trigger_minute=t[j],baseline_exit=row['exit_time'],lock_points=round(float(floor-entry),2),new_index_stop=round(float(s*floor),2)))
+        if L[x]<=floor+E:return out(x,min(O[x],floor),'HARD_STOP')
+        if x==len(t)-1:return out(x,C[x],'SESSION_END')
+        a.pending=None;a.close_bar(o,h,l,c,x);_update_profit_stop(a,c[x],options)
+        floor=max(floor,s*a.stop,s*getattr(a,'comparison_stop',a.stop));a.stop=s*floor
+        if getattr(a,'comparison_due',False):a.pending='COMPARISON_EXIT';a.comparison_due=False
+    return row,None
+
+from contextvars import ContextVar as _RuleContextVar
+_EXIT_RULE_OBSERVER=_RuleContextVar('exit_rule_observer',default=None)
+EXIT_RULE_NAMES=('R1','R2','R3','R4','X1','X2','X3','X4','X5','X6')
+
+@contextmanager
+def exit_rule_diagnostics():
+    records={}
+    token=_EXIT_RULE_OBSERVER.set(records)
+    try:yield records
+    finally:_EXIT_RULE_OBSERVER.reset(token)
+
+def _rule_diagnostic(row, **fields):
+    observer=_EXIT_RULE_OBSERVER.get()
+    if observer is not None:observer.setdefault(_r14_identity(row),{}).update(fields)
+
+def _r14_transform(d,row,previous=None,adr=float('nan'),snapshots=None,state=None,prefix=False):
+    """Causal fixed-reservation overlay shared by report and live prefix.
+    Baseline exits, tighter stops and observed gaps have priority. Current live
+    bar is open-only; no retroactive fill based on a high or low not yet known.
+    """
+    setup=str(row.get('continuation_type') or row.get('setup',''))
+    if setup.startswith(('ICT','Re-entry')):return (row if state is None else None),state
+    o,h,l,c,t,ix=d
+    if row['entry_time'] not in ix:return (row if state is None else None),state
+    k=ix[row['entry_time']];end=ix[row['exit_time']] if state is None else len(t)-1
+    if end<=k:return (row if state is None else None),state
+    s=1 if row['side']=='CE' else -1;entry=float(row['entry'])
+    O=s*(o-entry);C=s*(c-entry);H=(h if s==1 else -l)-s*entry;L=(l if s==1 else -h)-s*entry
+    # Only compute indicators on completed candles (prefix last candle is synthetic open).
+    cs=pd.Series(C[:end]);delta=cs.diff()
+    up=delta.clip(lower=0).ewm(alpha=1/14,adjust=False).mean();dn=(-delta.clip(upper=0)).ewm(alpha=1/14,adjust=False).mean()
+    rsi=(100-100/(1+up/(dn+1e-9))).fillna(50).to_numpy()
+    macd=(cs.ewm(span=9,adjust=False).mean()-cs.ewm(span=21,adjust=False).mean()).to_numpy()
+    premium_contract={}
+    opt=_r14_option_arrays(snapshots or {},t,k,end,row,premium_contract) if EXIT_R3_ENABLED and snapshots else None
+    side=0 if s==1 else 1;opp=1-side
+    good_minutes=np.flatnonzero(np.isfinite(opt[:end]).all(axis=1)) if opt is not None else []
+    source=('RECORDED_CSV' if _r14_identity(row) in (snapshots or {}).get('trades',{}) else ('HISTORICAL_DB' if opt is not None else 'NONE'))
+    premium_info=dict(source=source,paired_completed_minutes=len(good_minutes),
+                      last_usable_minute=t[int(good_minutes[-1])] if len(good_minutes) else None,
+                      status='AVAILABLE' if len(good_minutes) else 'NO_USABLE_COMPLETED_PAIRS')
+    _rule_diagnostic(row,premium=premium_info)
+    def pair(y,z):
+        if opt is None or z<k:return None
+        if not np.isfinite(opt[[y,z]]).all() or (opt[z]<=0).any():return None
+        change=100*(opt[y]-opt[z])/opt[z]
+        # Compare closes at the two directional peaks, not the intrabar NIFTY high.
+        return float(change[side]),float(change[opp]),float(C[y]-C[z])
+    peak=0.;pi=k;optpeak=-np.inf;opi=k;oldpi=-1;mae=0.;floor=None;label=None;highs=[]
+    # Retest state exactly as tested: reset on each fresh directional extreme.
+    rp=-np.inf;ret_low=np.inf;ret_hi=-np.inf;had=False;hi_i=-1;lo_i=-1
+    levels={};lasttouch={};lastrej={}
+    pivh={5:[],8:[]};pivl={5:[],8:[]};protected={5:-np.inf,8:-np.inf}
+    market_pending=False;sweep=None;checkpoint=False
+    core=str(row.get('setup','')).startswith('CORE') and not row.get('continuation_type')
+
+    if previous is not None:
+        levels['pd']=[s*(float(previous[0])-entry),s*(float(previous[1])-entry),s*((float(previous[0])+float(previous[1]))/2-entry)]
+        if len(previous)>=3:levels['gap']=[s*(float(previous[2])-entry),float(O[0])]
+    else:levels['gap']=[float(O[0])]
+    rule_context=None
+    def tighten(value,reason,evidence=None):
+        nonlocal floor,label,rule_context
+        if floor is None or value>floor+E:
+            old=floor;floor=float(value);label=reason
+            rule_context=dict(reason=reason,trigger_minute=t[j],mfe=round(float(peak),2),
+                              previous_rule_floor=round(float(old),2) if old is not None else None,
+                              lock_points=round(float(floor),2),new_index_stop=round(entry+s*floor,2))
+            if evidence:rule_context.update(evidence)
+    def finish(j,px):
+        context=rule_context or dict(reason=label,trigger_minute=t[max(k,j-1)])
+        return dict(row,exit_time=t[j],exit_price=round(entry+s*px,2),net=round(px-2,2),reason=label,mfe=round(max(0.,peak,px),2),mae=round(max(0.,mae,-px),2),mfe_before_original_sl=round(max(0.,peak,px),2),exit_rule_context=context),None
+    stop_reasons=('SL','TRAIL','TRAIL_GAP','ADDITIONAL_PEAK_PROTECTION','ADDITIONAL_PEAK_PRO~','BIG_MOVE_PROTECTION','X2_HARD_STOP','X2_HARD_GAP')
+    for j in range(k,end+1):
+        if floor is not None:
+            # Same-minute baseline exit stays unless strictly preceding a known baseline stop.
+            eligible=state is not None or j<end or (row.get('reason') in stop_reasons and floor>s*(float(row['exit_price'])-entry)+E)
+            if state is not None and j==end:adverse=O[j]
+            elif prefix and j==len(t)-1:adverse=O[j]
+            else:adverse=L[j]
+            crossed=j>k and C[j-1]<=floor
+            if eligible and (crossed or O[j]<=floor or adverse<=floor):
+                px=float(O[j] if crossed else min(O[j],floor))
+                # Baseline exit cannot be displaced by a worse same-bar fill.
+                if state is None and j==end and px<=s*(float(row['exit_price'])-entry)+E:break
+                return finish(j,px)
+        if market_pending and (state is not None or j<end):
+            label='X5_OPENING_RANGE_SWEEP'
+            rule_context=dict(reason=label,trigger_minute=t[j-1],mfe=round(float(peak),2),action='NEXT_OPEN_EXIT')
+            return finish(j,float(O[j]))
+        if j==end:break
+        if H[j]>=peak-.00001:peak=max(peak,float(H[j]));pi=j
+        mae=max(mae,float(-L[j]))
+        if H[j]>optpeak+.01:
+            if j-opi>=3:oldpi=opi
+            optpeak=float(H[j]);opi=j
+        if H[j]>=rp-1e-7:
+            rp=float(H[j]);ret_low=np.inf;ret_hi=-np.inf;had=False;hi_i=-1;lo_i=-1
+        else:
+            if L[j]<ret_low:ret_low=float(L[j]);lo_i=j
+            if rp-ret_low>=10 and j>lo_i and C[j]>ret_low+5:
+                if H[j]>ret_hi:ret_hi=float(H[j]);hi_i=j
+                had=True
+        failed_retest=had and hi_i>lo_i and j>hi_i and ret_hi<rp-3 and C[j]<ret_low+5
+        weak2=j>k and C[j]<C[j-1] and C[j-1]<O[j-1]
+        if j<9:continue
+        at=max(.01,float(np.mean((H-L)[j-9:j+1])))
+        z=j-2
+        if z>=k+2 and H[z]>max(H[z-2:z]) and H[z]>=max(H[z+1:j+1]):highs.append(z)
+        for w in (5,8):
+            q=j-w
+            if q>=k+w:
+                if H[q]>max(H[q-w:q]) and H[q]>=max(H[q+1:j+1]):pivh[w].append(q)
+                if L[q]<min(L[q-w:q]) and L[q]<=min(L[q+1:j+1]):pivl[w].append(q)
+            if pivh[w]:
+                p=pivh[w][-1];ll=[z for z in pivl[w] if p<z<=j]
+                if ll and C[j]>H[p] and H[p]-L[ll[-1]]>=.7*at:protected[w]=max(protected[w],float(L[ll[-1]]))
+        if peak<75:continue
+        speed=peak/max(1,pi-k);dayhi=max(H[:j+1]);daylo=min(L[:j+1]);dayrange=dayhi-daylo
+        daypos=(C[j]-daylo)/max(1.,dayrange)
+        break3=j>=k+3 and C[j]<min(L[j-3:j])
+        # Research R3 break3 used the existing reversal structure including consecutive adverse closes.
+        rev3=j+1>=k+16 and break3 and C[j-1]<C[j-2] and C[j]<C[j-1]
+        break5=j>=k+5 and C[j]<min(L[j-5:j])
+        eff10=(C[j]-C[j-10])/max(.01,float(np.abs(np.diff(C[j-10:j+1])).sum())) if j>=k+15 else 0.
+        # Additional exit management; all decisions are made after completed candles.
+        if EXIT_X1_ENABLED and core and peak>=180 and j-pi>=10 and C[j]>=50 and break5 and eff10<0 and protected[8]>=40:
+            tighten(max(45.,protected[8]-.5*at),'X1_STRUCTURAL_180')
+        if EXIT_X3_ENABLED and j>=k+8 and peak>=110 and peak-C[j]>=.15*peak and C[j]>=35 and H[j]>=peak-at and H[j]-C[j]>=1.2*at and H[j]-max(O[j],C[j])>=.5*max(.01,H[j]-L[j]):
+            v=peak-max(35.,3*at)
+            if v>=35:tighten(v,'X3_PEAK_WICK')
+        if EXIT_X4_ENABLED and core and 110<=peak<180 and 50<=C[j]<=85 and j-pi>=5 and failed_retest and weak2:
+            tighten(60.,'X4_FAILED_RECOVERY')
+        if EXIT_X5_ENABLED and j>=15:
+            lev=max(H[:15])
+            if peak>=90 and H[j]>lev+.05*at and C[j]<lev-.05*at and H[j]-C[j]>=.8*at and H[j]>=peak-at:sweep=(j,float(H[j]),float(L[j]))
+            if sweep and (j-sweep[0]>12 or C[j]>sweep[1]+.05*at):sweep=None
+            if sweep and j>sweep[0] and C[j]<sweep[2] and (O[j]-C[j]>=.5*at or C[j]<min(L[max(k,j-3):j])):
+                if peak>=100 and j-pi>=5 and C[j]>=35:market_pending=True
+                sweep=None
+        if EXIT_X6_ENABLED and peak>=110 and not checkpoint:
+            checkpoint=True
+            if C[j]>60 and _x6_predict(str(row['date']),_x6_features(row,O,H,L,C,k,j,peak,pi,at,protected[5],previous))>=0:
+                tighten(60.,'X6_HGB_PROFIT_LOCK')
+        # R1: fast impulse consumes 15-session median range, then breaks support.
+        if EXIT_R1_ENABLED and peak>=150 and j>=max(k+10,20) and C[j]>=50 and speed>=3 and np.isfinite(adr) and adr>0 and dayrange>=adr and daypos<.8 and break5:
+            tighten(.65*peak,'R1_FAST_RANGE_EXHAUSTION')
+        # R2: confirmed 2/2 high pivot; higher/near-equal high, weaker RSI and MACD.
+        if EXIT_R2_ENABLED and peak>=100 and j>=max(k+10,20) and C[j]>=50 and speed>=3 and len(highs)>=2 and C[j]<C[j-5]:
+            z=highs[-1];older=[u for u in highs[:-1] if 5<=z-u<=60 and H[u]>=.65*peak]
+            if older and j-z<=15 and H[z]>=peak-1.5*at:
+                u=max(older,key=lambda v:H[v])
+                if H[z]>=H[u]-.5*at and rsi[z]<=rsi[u]-5 and macd[z]<=macd[u]-.25*at:
+                    tighten(80.,'R2_DOUBLE_MOMENTUM_DIVERGENCE')
+        # R3 premium-only: same fixed strike and expiry, old-direction premium
+        # weakens while opposite premium strengthens. Experimental, retest required.
+        if EXIT_R3_ENABLED and opt is not None and oldpi>=k and opi-oldpi>=3 and j-opi<=8 and C[j]>=45:
+            recent=opt[max(k,j-4):j+1]
+            good=np.isfinite(recent).all(axis=1)
+            updates=np.sum(good[1:] & good[:-1] & np.any(np.abs(np.diff(recent,axis=0))>.001,axis=1))
+            p=pair(opi,oldpi) if updates>=2 and np.isfinite(opt[j]).all() else None
+            if p is not None:
+                own,opposite,mv=p
+                # Require actual own-premium decline, opposite appreciation and
+                # >=2 percentage-point divergence (not the former Greek residual).
+                if mv>=0 and own<0 and opposite>0 and own-opposite<=-2:
+                    evidence=dict(premium_source=source,old_peak_time=t[oldpi],new_peak_time=t[opi],
+                                  old_ce=round(float(opt[oldpi,0]),2),new_ce=round(float(opt[opi,0]),2),
+                                  old_pe=round(float(opt[oldpi,1]),2),new_pe=round(float(opt[opi,1]),2),
+                                  own_change_pct=round(own,2),opposite_change_pct=round(opposite,2),
+                                  divergence_pct_points=round(own-opposite,2),nifty_change=round(mv,2),
+                                  recent_paired_price_updates=int(updates),**premium_contract)
+                    if peak>=80 and j-pi>=5 and eff10<0 and C[j]>62:
+                        tighten(60.,'R3_PREMIUM_DIVERGENCE_80',evidence)
+                    if peak>=95 and failed_retest and weak2 and C[j]>.7*peak+2:
+                        tighten(.7*peak,'R3_PREMIUM_DIVERGENCE_95',evidence)
+                    if peak>=120 and rev3 and C[j]>.7*peak+2:
+                        tighten(.7*peak,'R3_PREMIUM_DIVERGENCE_120',evidence)
+        # R4: key session levels. Opening-range is computed only after 15 bars.
+        if EXIT_R4_ENABLED and peak>=75:
+            if j>=15:
+                hi=max(H[:15]);lo=min(L[:15]);r=hi-lo
+                levels['or']=[hi,lo,hi+r,hi+2*r,hi+.5*r]
+            for name,vals in levels.items():
+                z=min(vals,key=lambda v:abs(v-H[j]))
+                if abs(z-H[j])<=.5*at and H[j]>=peak-at:
+                    if name not in lasttouch or j-lasttouch[name][0]>3 or abs(z-lasttouch[name][1])>.5*at:
+                        lasttouch[name]=(j,z,float(L[j]),False)
+                if name not in lasttouch:continue
+                w,z,low,rej=lasttouch[name]
+                if j-w>20 or C[j]>z+1.2*at:
+                    del lasttouch[name];continue
+                if C[j]<z-.25*at and C[j]<O[j] and (H[j]-C[j]>=.8*at or C[j]<low):
+                    lasttouch[name]=(w,z,low,True)
+                    if peak>=85 and failed_retest and weak2 and C[j]>72:
+                        tighten(70.,'R4_KEY_LEVEL_RECOVERY_FAILURE')
+                    if name=='gap' and peak>=110 and C[j]>.7*peak+2:
+                        tighten(.7*peak,'R4_OPEN_CLOSE_LEVEL_REJECTION')
+    if state is None:return row,None
+    if floor is None:return None,state
+    px=entry+s*floor
+    if s*(px-float(state['stop']))>E:return None,dict(state,stop=float(px),stop_reason=label,exit_rule_context=rule_context)
+    return None,state
+
+def _r14_live_filter(day,d,base,audit,pos,previous,option_snapshots=None,adr=None,other_rows=(),other_pos=None):
+    if not any((EXIT_R1_ENABLED,EXIT_R2_ENABLED,EXIT_R3_ENABLED,EXIT_R4_ENABLED,EXIT_X1_ENABLED,EXIT_X2_ENABLED,EXIT_X3_ENABLED,EXIT_X4_ENABLED,EXIT_X5_ENABLED,EXIT_X6_ENABLED)):return base,audit,pos
+    if not base and not pos:return base,audit,pos
+    adr=_r14_live_adr(day) if adr is None and EXIT_R1_ENABLED else adr
+    if adr is None:adr=float('nan')
+    snapshots=_r14_load_options(day,d,prefix=True) if option_snapshots is None else option_snapshots
+    reservations=[r['entry_time'] for r in list(base)+list(other_rows)]
+    reservations += [p['row']['entry_time'] for p in (pos,other_pos) if p]
+    output=[];extended=None
+    for row in base:
+        candidate,active=_x2_extend(d,row,previous,reservations,True)
+        tr,active=_r14_transform(d,active['row'] if active else candidate,previous,adr,snapshots,active,True)
+        if tr is not None:output.append(tr)
+        if active is not None:extended=active
+    if extended is not None:
+        if pos or other_pos:raise RuntimeError('Extension reservation overlap')
+        pos=extended
+
+    if pos and extended is None:
+        tr,pos=_r14_transform(d,pos['row'],previous,adr,snapshots,pos,prefix=True)
+        if tr is not None:output.append(tr)
+    for tr in output:
+        if tr.get('exit_rule_context'):
+            _rule_diagnostic(tr,exit_context=tr['exit_rule_context'],exit_time=tr['exit_time'],exit_reason=tr['reason'])
+    return output,audit,pos
+
+def _r14_report_filter(actual,details,data_map,previous_map,days,adr_map,extra=None):
+    if not any((EXIT_R1_ENABLED,EXIT_R2_ENABLED,EXIT_R3_ENABLED,EXIT_R4_ENABLED,EXIT_X1_ENABLED,EXIT_X2_ENABLED,EXIT_X3_ENABLED,EXIT_X4_ENABLED,EXIT_X5_ENABLED,EXIT_X6_ENABLED)):return actual,details
+    kept=[];changed={};delta=0.;better=0;worse=0;newloss=0;snap_day=None;snapshots={};rule_stats={};premium_coverage=[0,0]
+    # Load only one day of options at a time; avoid retaining the entire archive.
+    for row in sorted(details,key=lambda r:(r['date'],r['entry_time'])):
+        day=row['date']
+        if day in days and float(row.get('mfe',0))>=75 and not str(row.get('continuation_type') or row.get('setup','')).startswith(('ICT','Re-entry')):
+            if day!=snap_day:
+                snapshots=_r14_load_options(day,data_map[day]);snap_day=day
+            reservations=[r[0] for r in actual.get(day,[])+((extra or {}).get(day,[]))]
+            candidate,_=_x2_extend(data_map[day],row,previous_map.get(day),reservations)
+            with exit_rule_diagnostics() as diagnostics:
+                new=_r14_transform(data_map[day],candidate,previous_map.get(day),adr_map.get(day,float('nan')),snapshots)[0]
+            premium=diagnostics.get(_r14_identity(candidate),{}).get('premium',{})
+            premium_coverage[0]+=1
+            premium_coverage[1]+=bool(premium.get('paired_completed_minutes',0))
+
+        else:new=row
+        kept.append(new)
+        if new is row:continue
+        key=(day,*_pqs_key(row))
+        if key in changed:raise RuntimeError('Duplicate R1-R4 identity: '+str(key))
+        changed[key]=new
+        diff=float(new['net'])-float(row['net']);delta+=diff;better+=diff>.005;worse+=diff<-.005;newloss+=float(row['net'])>0 and float(new['net'])<=0
+        rkey=new['reason'].split('_')[0]
+        # Final exit owner, never double-count overlapping rule signals.
+        st=rule_stats.setdefault(rkey,dict(n=0,better=0,worse=0,delta=0.,old_w=0,old_l=0,old_flat=0,new_w=0,new_l=0,new_flat=0,l_to_w=0,w_to_l=0,loss_improved=0,win_improved=0,win_reduced=0))
+        old=float(row['net']);pnl=float(new['net'])
+        st['n']+=1;st['better']+=diff>.005;st['worse']+=diff<-.005;st['delta']+=diff
+        st['old_w']+=old>0;st['old_l']+=old<0;st['old_flat']+=old==0
+        st['new_w']+=pnl>0;st['new_l']+=pnl<0;st['new_flat']+=pnl==0
+        st['l_to_w']+=old<0 and pnl>0;st['w_to_l']+=old>0 and pnl<0
+        st['loss_improved']+=old<0 and diff>.005;st['win_improved']+=old>0 and diff>.005;st['win_reduced']+=old>0 and diff<-.005
+        context=new.get('exit_rule_context') or {}
+        print(f"RULE_EXIT_BACKTEST {day} {row['entry_time']} {row['side']} {row['setup']} rule={new['reason']} old_exit={row['exit_time']} new_exit={new['exit_time']} old_pnl={old:+.2f} new_pnl={pnl:+.2f} delta={diff:+.2f} old_mfe={float(row['mfe']):.2f} new_mfe={float(new['mfe']):.2f} evidence={json.dumps(context,sort_keys=True)}",flush=True)
+    output={};matched=set()
+    for day,rows in actual.items():
+        output[day]=[]
+        for r in rows:
+            key=(day,*r[:3]);new=changed.get(key)
+            if new is None:output[day].append(r);continue
+            if key in matched:raise RuntimeError('Duplicate R1-R4 summary identity: '+str(key))
+            matched.add(key)
+            output[day].append((r[0],r[1],r[2],float(new['net']),float(new['mfe']),new['exit_time'],float(new['mfe_before_original_sl'])))
+    if matched!=set(changed):raise RuntimeError('R1-R4 summary/detail mismatch')
+    print('R1-R4 + X1-X6 | ON | fixed original reservations | improved:',better,'reduced:',worse,'new losses:',newloss,'PnL delta:',round(delta,2),flush=True)
+    print(f'R3 PREMIUM COVERAGE | eligible_primary={premium_coverage[0]} any_valid_paired_minutes={premium_coverage[1]} no_valid_pairs={premium_coverage[0]-premium_coverage[1]} (coverage alone is not a divergence signal)',flush=True)
+    for k in EXIT_RULE_NAMES:
+        st=rule_stats.get(k,{})
+        def v(key):return st.get(key,0)
+        print(f"RULE_STATS {k} exits={v('n')} old_W/L/flat={v('old_w')}/{v('old_l')}/{v('old_flat')} new_W/L/flat={v('new_w')}/{v('new_l')}/{v('new_flat')} L_to_W={v('l_to_w')} W_to_L={v('w_to_l')} losses_improved={v('loss_improved')} wins_improved={v('win_improved')} wins_reduced={v('win_reduced')} improved={v('better')} reduced={v('worse')} net_delta={v('delta'):+.2f}",flush=True)
+    return output,kept
+# ---- End R1-R4 ----
+
+
 def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
@@ -4473,6 +5030,7 @@ def combined_main():
     if P51_ENABLED and not a.disable_p51:
         actual,actual_details=_p51_report_filter(actual,actual_details,data_map,previous_map,days)
     else:print('P51 | OFF',flush=True)
+    actual,actual_details=_r14_report_filter(actual,actual_details,data_map,previous_map,days,_r14_adr_context(tasks),extra)
     _old_style_combined(actual,extra,actual_details+ict_details,days,a.print_trades)
 
 if __name__=='__main__':
@@ -4490,6 +5048,8 @@ if __name__=='__main__':
         end=report.find('Terminal report only; the fitted model may be saved locally (no cached trade results).',start)
         if start>=0 and end>=0:
             end=report.find('\n',end)
+            for line in report[:start].splitlines():
+                if line.startswith(('RULE_EXIT_BACKTEST','RULE_STATS','R3 PREMIUM COVERAGE','R1-R4 + X1-X6')):print(line)
             print(report[start:end if end>=0 else None].rstrip())
         else:
             print(report,end='')
