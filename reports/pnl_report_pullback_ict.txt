@@ -1,57 +1,252 @@
 
-(c) Microsoft Corporation. All rights reserved.
+C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\pullbackbot\NIFTY_SMC56_FINAL_Workspace_15591\NIFTY_Terminal_Workspace>python -B backtest/backtest.py --date 2027-01-01 --print-entries
+Loading complete NIFTY sessions from yearly CSVs...
+Loaded 981 complete sessions; selected 1 for this run.
+PQS 2027Q1: preparing quarterly model from completed history...
+PQS 2027Q1: replaying 371 historical sessions...
+PQS 2027Q1: processed 5/371 sessions
+PQS 2027Q1: processed 10/371 sessions
+PQS 2027Q1: processed 15/371 sessions
+PQS 2027Q1: processed 20/371 sessions
+PQS 2027Q1: processed 25/371 sessions
+PQS 2027Q1: processed 30/371 sessions
+PQS 2027Q1: processed 35/371 sessions
+PQS 2027Q1: processed 40/371 sessions
+PQS 2027Q1: processed 45/371 sessions
+PQS 2027Q1: processed 50/371 sessions
+PQS 2027Q1: processed 55/371 sessions
+PQS 2027Q1: processed 60/371 sessions
+PQS 2027Q1: processed 65/371 sessions
+PQS 2027Q1: processed 70/371 sessions
+PQS 2027Q1: processed 75/371 sessions
+PQS 2027Q1: processed 80/371 sessions
+PQS 2027Q1: processed 85/371 sessions
+PQS 2027Q1: processed 90/371 sessions
+PQS 2027Q1: processed 95/371 sessions
+PQS 2027Q1: processed 100/371 sessions
+PQS 2027Q1: processed 105/371 sessions
+PQS 2027Q1: processed 110/371 sessions
+PQS 2027Q1: processed 115/371 sessions
+PQS 2027Q1: processed 120/371 sessions
+PQS 2027Q1: processed 125/371 sessions
+PQS 2027Q1: processed 130/371 sessions
+PQS 2027Q1: processed 135/371 sessions
+PQS 2027Q1: processed 140/371 sessions
+PQS 2027Q1: processed 145/371 sessions
+PQS 2027Q1: processed 150/371 sessions
+PQS 2027Q1: processed 155/371 sessions
+PQS 2027Q1: processed 160/371 sessions
+PQS 2027Q1: processed 165/371 sessions
+PQS 2027Q1: processed 170/371 sessions
+PQS 2027Q1: processed 175/371 sessions
+PQS 2027Q1: processed 180/371 sessions
+PQS 2027Q1: processed 185/371 sessions
+PQS 2027Q1: processed 190/371 sessions
+PQS 2027Q1: processed 195/371 sessions
+PQS 2027Q1: processed 200/371 sessions
+PQS 2027Q1: processed 205/371 sessions
+PQS 2027Q1: processed 210/371 sessions
+PQS 2027Q1: processed 215/371 sessions
+PQS 2027Q1: processed 220/371 sessions
+PQS 2027Q1: processed 225/371 sessions
+PQS 2027Q1: processed 230/371 sessions
+PQS 2027Q1: processed 235/371 sessions
+PQS 2027Q1: processed 240/371 sessions
+PQS 2027Q1: processed 245/371 sessions
+PQS 2027Q1: processed 250/371 sessions
+PQS 2027Q1: processed 255/371 sessions
+PQS 2027Q1: processed 260/371 sessions
+PQS 2027Q1: processed 265/371 sessions
+PQS 2027Q1: processed 270/371 sessions
+PQS 2027Q1: processed 275/371 sessions
+PQS 2027Q1: processed 280/371 sessions
+PQS 2027Q1: processed 285/371 sessions
+PQS 2027Q1: processed 290/371 sessions
+PQS 2027Q1: processed 295/371 sessions
+PQS 2027Q1: processed 300/371 sessions
+PQS 2027Q1: processed 305/371 sessions
+PQS 2027Q1: processed 310/371 sessions
+PQS 2027Q1: processed 315/371 sessions
+PQS 2027Q1: processed 320/371 sessions
+PQS 2027Q1: processed 325/371 sessions
+PQS 2027Q1: processed 330/371 sessions
+PQS 2027Q1: processed 335/371 sessions
+PQS 2027Q1: processed 340/371 sessions
+PQS 2027Q1: processed 345/371 sessions
+PQS 2027Q1: processed 350/371 sessions
+PQS 2027Q1: processed 355/371 sessions
+PQS 2027Q1: processed 360/371 sessions
+PQS 2027Q1: processed 365/371 sessions
+PQS 2027Q1: processed 370/371 sessions
+PQS 2027Q1: processed 371/371 sessions
+PQS 2027Q1: fitting and validating quarterly model...
+PQS quarterly refresh retained previous model: 2027Q1 candidate failed chronological validation
+Fresh pullback sessions: 1
+Processed 1/1 pullback sessions
+ICT V38 2027 filled trades in selected sessions: 5
+R1-R4 + X1-X6 | ON | fixed original reservations | improved: 0 reduced: 0 new losses: 0 PnL delta: 0.0
+R3 PREMIUM COVERAGE | eligible_primary=0 any_valid_paired_minutes=0 no_valid_pairs=0 (coverage alone is not a divergence signal)
+RULE_STATS R1 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS R2 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS R3 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS R4 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS X1 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS X2 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS X3 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS X4 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS X5 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+RULE_STATS X6 exits=0 old_W/L/flat=0/0/0 new_W/L/flat=0/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=0 wins_reduced=0 improved=0 reduced=0 net_delta=+0.00
+ACTUAL EXECUTED TRADES (ONLY FILLED ENTRIES)
+Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        RiskPts Exit  ExitPx    Reason               PnL      MFE     MAE
+---------- -------------- ---- -- ----- ------ -------- --------- --------- ------- ----- --------- -------------------- -------- ------- -------
+2027-01-01 SMC_NEW_DOUBLE CE   1  11:14 11:16  11:17     25302.35  25295.80    6.55 11:19  25295.80 SL                      -8.55   14.05    0.90
 
-C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\pullbackbot\NIFTY_SMC56_FINAL_Workspace_15591\NIFTY_Terminal_Workspace>python -B backtest/backtest.py --workers 12 --print-entries
+TOTAL 1 W=0 L=1 FLAT=0 NET=-8.55 MFE=14.05 MAE=0.90 AVG_MAE=0.90 INDEX POINTS
+Terminal report only; the fitted model may be saved locally (no cached trade results).
+
+C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\pullbackbot\NIFTY_SMC56_FINAL_Workspace_15591\NIFTY_Terminal_Workspace>python -B backtest/backtest.py --workers 10 --print-entries
 Data sync: no missing complete December 2026 dates to add.
+Loading complete NIFTY sessions from yearly CSVs...
+Loaded 981 complete sessions; selected 981 for this run.
+PQS 2027Q1: preparing quarterly model from completed history...
+PQS 2027Q1: replaying 371 historical sessions...
+PQS 2027Q1: processed 5/371 sessions
+PQS 2027Q1: processed 10/371 sessions
+PQS 2027Q1: processed 15/371 sessions
+PQS 2027Q1: processed 20/371 sessions
+PQS 2027Q1: processed 25/371 sessions
+PQS 2027Q1: processed 30/371 sessions
+PQS 2027Q1: processed 35/371 sessions
+PQS 2027Q1: processed 40/371 sessions
+PQS 2027Q1: processed 45/371 sessions
+PQS 2027Q1: processed 50/371 sessions
+PQS 2027Q1: processed 55/371 sessions
+PQS 2027Q1: processed 60/371 sessions
+PQS 2027Q1: processed 65/371 sessions
+PQS 2027Q1: processed 70/371 sessions
+PQS 2027Q1: processed 75/371 sessions
+PQS 2027Q1: processed 80/371 sessions
+PQS 2027Q1: processed 85/371 sessions
+PQS 2027Q1: processed 90/371 sessions
+PQS 2027Q1: processed 95/371 sessions
+PQS 2027Q1: processed 100/371 sessions
+PQS 2027Q1: processed 105/371 sessions
+PQS 2027Q1: processed 110/371 sessions
+PQS 2027Q1: processed 115/371 sessions
+PQS 2027Q1: processed 120/371 sessions
+PQS 2027Q1: processed 125/371 sessions
+PQS 2027Q1: processed 130/371 sessions
+PQS 2027Q1: processed 135/371 sessions
+PQS 2027Q1: processed 140/371 sessions
+PQS 2027Q1: processed 145/371 sessions
+PQS 2027Q1: processed 150/371 sessions
+PQS 2027Q1: processed 155/371 sessions
+PQS 2027Q1: processed 160/371 sessions
+PQS 2027Q1: processed 165/371 sessions
+PQS 2027Q1: processed 170/371 sessions
+PQS 2027Q1: processed 175/371 sessions
+PQS 2027Q1: processed 180/371 sessions
+PQS 2027Q1: processed 185/371 sessions
+PQS 2027Q1: processed 190/371 sessions
+PQS 2027Q1: processed 195/371 sessions
+PQS 2027Q1: processed 200/371 sessions
+PQS 2027Q1: processed 205/371 sessions
+PQS 2027Q1: processed 210/371 sessions
+PQS 2027Q1: processed 215/371 sessions
+PQS 2027Q1: processed 220/371 sessions
+PQS 2027Q1: processed 225/371 sessions
+PQS 2027Q1: processed 230/371 sessions
+PQS 2027Q1: processed 235/371 sessions
+PQS 2027Q1: processed 240/371 sessions
+PQS 2027Q1: processed 245/371 sessions
+PQS 2027Q1: processed 250/371 sessions
+PQS 2027Q1: processed 255/371 sessions
+PQS 2027Q1: processed 260/371 sessions
+PQS 2027Q1: processed 265/371 sessions
+PQS 2027Q1: processed 270/371 sessions
+PQS 2027Q1: processed 275/371 sessions
+PQS 2027Q1: processed 280/371 sessions
+PQS 2027Q1: processed 285/371 sessions
+PQS 2027Q1: processed 290/371 sessions
+PQS 2027Q1: processed 295/371 sessions
+PQS 2027Q1: processed 300/371 sessions
+PQS 2027Q1: processed 305/371 sessions
+PQS 2027Q1: processed 310/371 sessions
+PQS 2027Q1: processed 315/371 sessions
+PQS 2027Q1: processed 320/371 sessions
+PQS 2027Q1: processed 325/371 sessions
+PQS 2027Q1: processed 330/371 sessions
+PQS 2027Q1: processed 335/371 sessions
+PQS 2027Q1: processed 340/371 sessions
+PQS 2027Q1: processed 345/371 sessions
+PQS 2027Q1: processed 350/371 sessions
+PQS 2027Q1: processed 355/371 sessions
+PQS 2027Q1: processed 360/371 sessions
+PQS 2027Q1: processed 365/371 sessions
+PQS 2027Q1: processed 370/371 sessions
+PQS 2027Q1: processed 371/371 sessions
+PQS 2027Q1: fitting and validating quarterly model...
+PQS quarterly refresh retained previous model: 2027Q1 candidate failed chronological validation
+C:\Users\Vidya sagar\AppData\Local\Programs\Python\Python313\Lib\site-packages\sklearn\base.py:463: InconsistentVersionWarning: Trying to unpickle estimator LabelEncoder from version 1.7.0 when using version 1.8.0. This might lead to breaking code or invalid results. Use at your own risk. For more info please refer to:
+https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations
+  warnings.warn(
+C:\Users\Vidya sagar\AppData\Local\Programs\Python\Python313\Lib\site-packages\sklearn\base.py:463: InconsistentVersionWarning: Trying to unpickle estimator _BinMapper from version 1.7.0 when using version 1.8.0. This might lead to breaking code or invalid results. Use at your own risk. For more info please refer to:
+https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations
+  warnings.warn(
+C:\Users\Vidya sagar\AppData\Local\Programs\Python\Python313\Lib\site-packages\sklearn\base.py:463: InconsistentVersionWarning: Trying to unpickle estimator HistGradientBoostingClassifier from version 1.7.0 when using version 1.8.0. This might lead to breaking code or invalid results. Use at your own risk. For more info please refer to:
+https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations
+  warnings.warn(
 EXPERIMENTAL | historical research | in-sample training years 2023–2025
 DISABLED ENTRY TYPES | INTERNAL_BOS_CONTINUATION, open_price_pullback_1, open_price_pullback_2
-Requested report sessions: 979 Excluded invalid sessions: [('2026-11-08', 70)]
+Requested report sessions: 981 Excluded invalid sessions: [('2026-11-08', 70)]
 One-time training required: 2023–2025 (model only will be cached).
-Fresh pullback sessions: 979
-Processed 25/979 pullback sessions
-Processed 50/979 pullback sessions
-Processed 75/979 pullback sessions
-Processed 100/979 pullback sessions
-Processed 125/979 pullback sessions
-Processed 150/979 pullback sessions
-Processed 175/979 pullback sessions
-Processed 200/979 pullback sessions
-Processed 225/979 pullback sessions
-Processed 250/979 pullback sessions
-Processed 275/979 pullback sessions
-Processed 300/979 pullback sessions
-Processed 325/979 pullback sessions
-Processed 350/979 pullback sessions
-Processed 375/979 pullback sessions
-Processed 400/979 pullback sessions
-Processed 425/979 pullback sessions
-Processed 450/979 pullback sessions
-Processed 475/979 pullback sessions
-Processed 500/979 pullback sessions
-Processed 525/979 pullback sessions
-Processed 550/979 pullback sessions
-Processed 575/979 pullback sessions
-Processed 600/979 pullback sessions
-Processed 625/979 pullback sessions
-Processed 650/979 pullback sessions
-Processed 675/979 pullback sessions
-Processed 700/979 pullback sessions
-Processed 725/979 pullback sessions
-Processed 750/979 pullback sessions
-Processed 775/979 pullback sessions
-Processed 800/979 pullback sessions
-Processed 825/979 pullback sessions
-Processed 850/979 pullback sessions
-Processed 875/979 pullback sessions
-Processed 900/979 pullback sessions
-Processed 925/979 pullback sessions
-Processed 950/979 pullback sessions
-Processed 975/979 pullback sessions
-Processed 979/979 pullback sessions
+Fresh pullback sessions: 981
+Processed 25/981 pullback sessions
+Processed 50/981 pullback sessions
+Processed 75/981 pullback sessions
+Processed 100/981 pullback sessions
+Processed 125/981 pullback sessions
+Processed 150/981 pullback sessions
+Processed 175/981 pullback sessions
+Processed 200/981 pullback sessions
+Processed 225/981 pullback sessions
+Processed 250/981 pullback sessions
+Processed 275/981 pullback sessions
+Processed 300/981 pullback sessions
+Processed 325/981 pullback sessions
+Processed 350/981 pullback sessions
+Processed 375/981 pullback sessions
+Processed 400/981 pullback sessions
+Processed 425/981 pullback sessions
+Processed 450/981 pullback sessions
+Processed 475/981 pullback sessions
+Processed 500/981 pullback sessions
+Processed 525/981 pullback sessions
+Processed 550/981 pullback sessions
+Processed 575/981 pullback sessions
+Processed 600/981 pullback sessions
+Processed 625/981 pullback sessions
+Processed 650/981 pullback sessions
+Processed 675/981 pullback sessions
+Processed 700/981 pullback sessions
+Processed 725/981 pullback sessions
+Processed 750/981 pullback sessions
+Processed 775/981 pullback sessions
+Processed 800/981 pullback sessions
+Processed 825/981 pullback sessions
+Processed 850/981 pullback sessions
+Processed 875/981 pullback sessions
+Processed 900/981 pullback sessions
+Processed 925/981 pullback sessions
+Processed 950/981 pullback sessions
+Processed 975/981 pullback sessions
+Processed 981/981 pullback sessions
 ICT V38 2023 filled trades in selected sessions: 576
 ICT V38 2024 filled trades in selected sessions: 823
 ICT V38 2025 filled trades in selected sessions: 845
-ICT V38 2026 filled trades in selected sessions: 794
+ICT V38 2026 filled trades in selected sessions: 797
+ICT V38 2027 filled trades in selected sessions: 5
+Fitting ICT quality model from historical candidates...
 Saved trained model: _ict_quality_model_v30301.joblib Training candidates: 1454 Threshold: 0.43666528205311794
 Training candidates: 1454 Quality threshold: 0.43666528205311794
 PQS V3 | blocked primary trades: 218 W: 15 L: 203 fixed-schedule net delta: 2939.61
@@ -81,7 +276,7 @@ V3_RECLAIM_8_0 Affected: 19 L skipped: 6 L to W: 0 W sacrificed: 0 PnL delta: 30
 V3_SIGNAL_2_0 Affected: 16 L skipped: 7 L to W: 0 W sacrificed: 0 PnL delta: 96.95
 V3_SIGNAL_5_2 Affected: 172 L skipped: 56 L to W: 0 W sacrificed: 1 PnL delta: 72.91
 V3_SIGNAL_8_2 Affected: 59 L skipped: 20 L to W: 0 W sacrificed: 0 PnL delta: 72.5
-P51 | ON | fixed original reservations | losses improved: 51 L to W: 27 W to L: 0 W reduced: 5 PnL delta: 714.57
+P51 | ON | fixed original reservations | losses improved: 52 L to W: 28 W to L: 0 W reduced: 5 PnL delta: 743.52
 RULE_EXIT_BACKTEST 2023-02-01 13:36 PE CORE rule=X2_CAP_OR_RESERVATION old_exit=14:03 new_exit=14:48 old_pnl=+59.05 new_pnl=+335.55 delta=+276.50 old_mfe=127.40 new_mfe=362.45 evidence={"baseline_exit": "14:03", "baseline_net": 59.04999999999927, "continuation_confirmed": true, "extension_minutes": 45, "reason": "X2_CAP_OR_RESERVATION", "trigger_minute": "14:03"}
 RULE_EXIT_BACKTEST 2023-03-23 09:47 CE CORE rule=R4_KEY_LEVEL_RECOVERY_FAILURE old_exit=14:03 new_exit=13:10 old_pnl=+41.95 new_pnl=+68.00 delta=+26.05 old_mfe=99.80 new_mfe=99.80 evidence={"lock_points": 70.0, "mfe": 99.8, "new_index_stop": 17175.25, "previous_rule_floor": null, "reason": "R4_KEY_LEVEL_RECOVERY_FAILURE", "trigger_minute": "13:09"}
 RULE_EXIT_BACKTEST 2023-07-27 09:59 PE SMC_NEW_DOUBLE rule=R3_PREMIUM_DIVERGENCE_80 old_exit=15:10 new_exit=12:00 old_pnl=+164.25 new_pnl=+58.00 delta=-106.25 old_mfe=211.85 new_mfe=96.60 evidence={"divergence_pct_points": -2.89, "expiry": "2023-07-27", "lock_points": 60.0, "mfe": 91.45, "new_ce": 63.15, "new_index_stop": 19755.7, "new_pe": 25.7, "new_peak_time": "11:35", "nifty_change": 2.9, "old_ce": 62.65, "old_pe": 26.25, "old_peak_time": "11:29", "opposite_change_pct": 0.8, "own_change_pct": -2.1, "premium_source": "HISTORICAL_DB", "previous_rule_floor": null, "reason": "R3_PREMIUM_DIVERGENCE_80", "recent_paired_price_updates": 4, "strike": 19700.0, "trigger_minute": "11:40"}
@@ -156,10 +351,11 @@ RULE_EXIT_BACKTEST 2026-11-17 09:51 CE CORE rule=X6_HGB_PROFIT_LOCK old_exit=13:
 RULE_EXIT_BACKTEST 2026-11-25 12:40 PE CORE rule=R4_OPEN_CLOSE_LEVEL_REJECTION old_exit=13:31 new_exit=13:28 old_pnl=+41.75 new_pnl=+90.89 delta=+49.14 old_mfe=151.85 new_mfe=151.85 evidence={"lock_points": 92.89, "mfe": 132.7, "new_index_stop": 25693.11, "previous_rule_floor": null, "reason": "R4_OPEN_CLOSE_LEVEL_REJECTION", "trigger_minute": "13:12"}
 RULE_EXIT_BACKTEST 2026-12-02 09:31 PE CORE rule=X2_NO_CONTINUATION old_exit=10:55 new_exit=11:03 old_pnl=+77.20 new_pnl=+66.80 delta=-10.40 old_mfe=110.20 new_mfe=110.20 evidence={"baseline_exit": "10:55", "baseline_net": 77.19999999999709, "continuation_confirmed": false, "extension_minutes": 8, "reason": "X2_NO_CONTINUATION", "trigger_minute": "10:55"}
 RULE_EXIT_BACKTEST 2026-12-22 09:25 PE CORE rule=X1_STRUCTURAL_180 old_exit=13:21 new_exit=13:18 old_pnl=+154.95 new_pnl=+170.81 delta=+15.86 old_mfe=230.25 new_mfe=230.25 evidence={"lock_points": 172.81, "mfe": 230.25, "new_index_stop": 25305.28, "previous_rule_floor": 172.6, "reason": "X1_STRUCTURAL_180", "trigger_minute": "13:17"}
-R1-R4 + X1-X6 | ON | fixed original reservations | improved: 56 reduced: 13 new losses: 0 PnL delta: 1355.02
-R3 PREMIUM COVERAGE | eligible_primary=329 any_valid_paired_minutes=275 no_valid_pairs=54 (coverage alone is not a divergence signal)
+RULE_EXIT_BACKTEST 2026-12-31 12:52 CE SMC_NEW_FVG rule=R2_DOUBLE_MOMENTUM_DIVERGENCE old_exit=13:32 new_exit=13:24 old_pnl=+48.00 new_pnl=+78.00 delta=+30.00 old_mfe=120.65 new_mfe=120.65 evidence={"lock_points": 80.0, "mfe": 120.65, "new_index_stop": 25205.5, "previous_rule_floor": null, "reason": "R2_DOUBLE_MOMENTUM_DIVERGENCE", "trigger_minute": "13:23"}
+R1-R4 + X1-X6 | ON | fixed original reservations | improved: 57 reduced: 13 new losses: 0 PnL delta: 1385.02
+R3 PREMIUM COVERAGE | eligible_primary=330 any_valid_paired_minutes=275 no_valid_pairs=55 (coverage alone is not a divergence signal)
 RULE_STATS R1 exits=8 old_W/L/flat=8/0/0 new_W/L/flat=8/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=3 wins_reduced=2 improved=3 reduced=2 net_delta=+92.54
-RULE_STATS R2 exits=6 old_W/L/flat=6/0/0 new_W/L/flat=6/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=6 wins_reduced=0 improved=6 reduced=0 net_delta=+153.75
+RULE_STATS R2 exits=7 old_W/L/flat=7/0/0 new_W/L/flat=7/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=7 wins_reduced=0 improved=7 reduced=0 net_delta=+183.75
 RULE_STATS R3 exits=14 old_W/L/flat=14/0/0 new_W/L/flat=14/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=12 wins_reduced=2 improved=12 reduced=2 net_delta=+111.69
 RULE_STATS R4 exits=13 old_W/L/flat=13/0/0 new_W/L/flat=13/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=10 wins_reduced=3 improved=10 reduced=3 net_delta=+157.28
 RULE_STATS X1 exits=8 old_W/L/flat=8/0/0 new_W/L/flat=8/0/0 L_to_W=0 W_to_L=0 losses_improved=0 wins_improved=8 wins_reduced=0 improved=8 reduced=0 net_delta=+215.63
@@ -290,7 +486,8 @@ DEPTH3_BLOCK ('2026-09-10', '13:06', 'PE', 'STRUCTURE_REVERSAL') score=0.6575667
 DEPTH3_BLOCK ('2026-10-06', '09:55', 'CE', 'SMC_NEW_RANGE') score=0.60209884 range5=20.52000 shadow_pnl=-11.85
 DEPTH3_BLOCK ('2026-10-16', '14:00', 'PE', 'HTF_OB_SWEEP_PULLBACK') score=0.78870563 range5=13.18000 shadow_pnl=+35.70
 DEPTH3_BLOCK ('2026-12-01', '13:52', 'PE', 'SMC_NEW_DOUBLE') score=0.68879622 range5=23.37000 shadow_pnl=-15.30
-DEPTH3 | fixed reservations | losses blocked=114 winners blocked=8 PnL delta=+1208.99
+DEPTH3_BLOCK ('2027-01-01', '13:44', 'PE', 'REVERSAL_PULLBACK_RELEASE') score=0.65687603 range5=26.84000 shadow_pnl=+16.35
+DEPTH3 | fixed reservations | losses blocked=114 winners blocked=9 PnL delta=+1192.64
 
 MONTHLY
          entries  wins  losses     net     mfe    mae  avg_mae
@@ -342,7 +539,8 @@ period
 2026-09       29    21       8  941.70 1734.60 276.40     9.53
 2026-10       35    23      12 1790.64 3151.40 463.95    13.26
 2026-11       39    26      13 1253.09 2589.90 505.37    12.96
-2026-12       34    21      13 1520.86 2986.05 578.80    17.02
+2026-12       38    24      14 1584.06 3161.05 636.30    16.74
+2027-01        1     0       1   -8.55   14.05   0.90     0.90
 DISABLED ENTRY TYPES | INTERNAL_BOS_CONTINUATION, open_price_pullback_1, open_price_pullback_2
 
 YEARLY
@@ -351,7 +549,8 @@ period
 2023        252   193      59  8772.87 14352.84 2458.48     9.76
 2024        325   238      87 12164.26 21201.09 4076.97    12.54
 2025        330   217     113  8942.32 19230.45 4376.82    13.26
-2026        373   225     148 11264.76 24509.80 5197.28    13.93
+2026        377   228     149 11327.96 24684.80 5254.78    13.94
+2027          1     0       1    -8.55    14.05    0.90     0.90
 
 SETUP
                                      entries  wins  losses      net
@@ -359,17 +558,17 @@ setup
 CISD_RECLAIM                               6     4       2   114.40
 CORE                                     524   327     197 18811.27
 FAILED_PULLBACK_CONTINUATION               7     3       4   123.30
-ICT_IDLE                                 410   322      88 11576.65
+ICT_IDLE                                 411   323      88 11580.60
 ICT_OTE                                    2     2       0    66.70
 ICT_RECOVERY                               1     1       0    39.80
 ICT_SECOND_ENTRY_AFTER_WIN                35    25      10   967.55
 IFVG_RETEST                                1     1       0   133.05
-REVERSAL_PULLBACK_RELEASE                103    64      39  2914.76
+REVERSAL_PULLBACK_RELEASE                104    65      39  2917.76
 Re-entry + new selective protection       16    15       1   662.30
-SMC_NEW_DOUBLE                            47    28      19  1614.83
+SMC_NEW_DOUBLE                            48    28      20  1606.28
 SMC_NEW_EARLY_IFVG                         3     2       1   220.44
-SMC_NEW_FVG                               39    26      13  1309.00
-SMC_NEW_RANGE                             34    22      12  1338.48
+SMC_NEW_FVG                               40    27      13  1387.00
+SMC_NEW_RANGE                             35    22      13  1316.73
 STRUCTURE_REVERSAL                         8     5       3   162.40
 SWEEP_MSS_FVG                             32    18      14   572.20
 SWEEP_MSS_OB                              12     8       4   517.08
@@ -1657,27 +1856,32 @@ Date       Setup          Side PB Ref   Signal EntryTim Entry     SL        Risk
 2026-12-29 ICT_IDLE       CE   1  09:56 09:56  09:57     25400.40  25370.40   30.00 10:14  25370.40 SL                     -32.00   12.45   30.00
 2026-12-29 CORE           PE   2  11:28 11:31  11:33     25275.85  25291.80   15.95 13:11  25209.90 SELECTIVE_PROFIT_LO~    63.95  103.20   10.05
 2026-12-30 CORE           PE   1  10:34 10:35  10:39     25386.75  25410.05   23.30 15:10  25046.45 EOD                    338.30  359.50   10.60
+2026-12-31 SMC_NEW_RANGE  CE   1  10:59 11:00  11:01     25132.10  25112.35   19.75 11:05  25112.35 SL                     -21.75    3.25   19.10
+2026-12-31 ICT_IDLE       CE   1  11:37 11:37  11:38     25066.50  25036.50   30.00 12:09  25072.45 BASE_PRIORITY            3.95   34.95    7.90
+2026-12-31 REV_PB_RELEASE PE   1  12:07 12:08  12:09     25072.45  25096.40   23.95 12:26  25067.45 P51_RECOVERY_LOCK        3.00   16.15   23.40
+2026-12-31 SMC_NEW_FVG    CE   1  12:49 12:51  12:52     25125.50  25115.40   10.10 13:24  25205.50 R2_DOUBLE_MOMENTUM_~    78.00  120.65    7.10
+2027-01-01 SMC_NEW_DOUBLE CE   1  11:14 11:16  11:17     25302.35  25295.80    6.55 11:19  25295.80 SL                      -8.55   14.05    0.90
 Structural SL fills: 210
 
 ENTRIES BY ENTRY HOUR (CUMULATIVE)
 _entry_hour
 09:00    371
 10:00    308
-11:00    176
-12:00    169
+11:00    179
+12:00    171
 13:00    154
 14:00    102
 15:00      0
 
 MFE BEFORE ORIGINAL SL / ICT ACTUAL EXIT (CUMULATIVE THRESHOLD COUNTS)
 MFE points  trades reaching
-       20+              968
-       30+              859
-       40+              767
-       50+              682
-       60+              603
-       80+              299
-      100+              214
+       20+              970
+       30+              861
+       40+              768
+       50+              683
+       60+              604
+       80+              300
+      100+              215
       130+              131
       150+              105
       180+               68
@@ -1685,72 +1889,7 @@ MFE points  trades reaching
       250+               23
       300+               12
 
-TOTAL 1280 W=873 L=407 FLAT=0 NET=41144.20 MFE=79294.19 MAE=16109.55 AVG_MAE=12.59 INDEX POINTS
+TOTAL 1285 W=876 L=409 FLAT=0 NET=41198.85 MFE=79483.24 MAE=16167.95 AVG_MAE=12.58 INDEX POINTS
 Terminal report only; the fitted model may be saved locally (no cached trade results).
 
 ADDITIONAL ICT ENTRY IMPACT
-
-MONTHLY | INDEX POINTS (2-point charge included)
-Period     Entries   Wins  Losses      Net PnL   New N   New W   New L      New PnL
-2023-01         23     18       5      1077.00       6       6       0       282.00
-2023-02         25     20       5      1427.44      12      11       1       533.80
-2023-03         28     20       8      1189.65       7       6       1       172.55
-2023-04         15     11       4       361.42       7       6       1       170.25
-2023-05         19     15       4       642.70       6       6       0       175.20
-2023-06         13     10       3       425.87       5       5       0       250.65
-2023-07         18     12       6       453.05       3       3       0       136.30
-2023-08         27     20       7       721.31      11      10       1       278.65
-2023-09         24     20       4       835.02       8       7       1       160.65
-2023-10         21     19       2       681.25      11      10       1       327.85
-2023-11         15     12       3       381.45       6       6       0       164.05
-2023-12         24     16       8       576.71      12       9       3       397.65
-2024-01         34     25       9      1370.23      13      11       2       262.60
-2024-02         31     23       8      1064.05      17      15       2       695.20
-2024-03         23     14       9       901.03       8       5       3       111.15
-2024-04         20     16       4      1077.80       8       8       0       401.45
-2024-05         30     21       9      1080.87      13      12       1       487.30
-2024-06         21     19       2      1006.56      11      10       1       366.00
-2024-07         21     17       4       739.00       7       7       0       345.10
-2024-08         24     20       4       642.64       9       9       0       400.85
-2024-09         27     17      10       563.92      12       8       4       161.75
-2024-10         40     26      14      1591.69      16      12       4       455.10
-2024-11         24     15       9       975.87      13       8       5       256.60
-2024-12         30     25       5      1150.60      13      13       0       557.65
-2025-01         33     21      12       839.20      12       9       3       297.95
-2025-02         22     17       5       769.10       9       7       2       311.15
-2025-03         35     22      13       654.21       9       7       2       218.00
-2025-04         18     13       5       653.21       9       6       3       206.10
-2025-05         32     24       8      1208.14      10      10       0       446.45
-2025-06         31     18      13       819.55      11       9       2       310.95
-2025-07         21     12       9       444.92       7       6       1       274.95
-2025-08         28     18      10       719.81      10       8       2       396.30
-2025-09         31     19      12       558.41      10      10       0       332.45
-2025-10         28     19       9       945.52       9       8       1       384.20
-2025-11         23     16       7       784.35       9       8       1       370.60
-2025-12         28     18      10       545.90      10       9       1       409.50
-2026-01         30     19      11       649.35      10       7       3       279.45
-2026-02         37     12      25        69.21      12       6       6       141.75
-2026-03         31     19      12      1292.89      11       7       4       278.00
-2026-04         36     19      17       707.09      11       4       7        19.95
-2026-05         31     20      11      1197.00      13       8       5       207.10
-2026-06         25     16       9       613.40       8       5       3       216.35
-2026-07         29     17      12       789.20      10       5       5        63.30
-2026-08         17     12       5       440.33       5       3       2        13.15
-2026-09         29     21       8       941.70       8       5       3       156.60
-2026-10         35     23      12      1790.64       6       2       4        10.60
-2026-11         39     26      13      1253.09       9       7       2       329.30
-2026-12         34     21      13      1520.86       9       3       6       -18.00
-
-YEARLY
-Period     Entries   Wins  Losses      Net PnL   New N   New W   New L      New PnL
-2023           252    193      59      8772.87      94      85       9      3049.60
-2024           325    238      87     12164.26     140     118      22      4500.75
-2025           330    217     113      8942.32     115      97      18      3958.60
-2026           373    225     148     11264.76     112      62      50      1697.55
-TOTAL         1280    873     407     41144.20     461     362      99     13206.50
-Research only: ICT 2023–2025 in-sample; PQS 2023–2024 in-sample and 2025–26 rolling fits. 2026 PQS override selected retrospectively.
-No cached trades or backtest results; only the fitted model is cached.
-ICT MFE/MAE are measured over the actual trade; target-bar MAE is conservative.
-Original rule-ablation tables are not recalculated for the combined strategy.
-
-C:\Users\Vidya sagar\OneDrive\Desktop\myscripts\pullbackbot\NIFTY_SMC56_FINAL_Workspace_15591\NIFTY_Terminal_Workspace>x

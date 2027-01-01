@@ -3559,6 +3559,8 @@ _PQS_ROLLOVER_LOADED={}
 def _pqs_rollover_path(q):
     return Path(__file__).parent/'pqs_quarterly'/f'{q}.json'
 
+_PQS_ACTIVE_LOGGED=set()
+
 def _pqs_select(day):
     versions=_pqs_models()
     if day<'2025':return versions['raw']
@@ -3582,7 +3584,11 @@ def _pqs_select(day):
         except (OSError,ValueError,KeyError,TypeError):continue
     eligible=[k for k in models if k<=q and models[k] is not None]
     if not eligible:raise ValueError('No historical PQS model available for '+q)
-    return models[max(eligible)]
+    active=max(eligible)
+    if (q,active) not in _PQS_ACTIVE_LOGGED:
+        _PQS_ACTIVE_LOGGED.add((q,active))
+        print(f'PQS requested={q} active={active} mode=validated inference',file=sys.stderr,flush=True)
+    return models[active]
 
 def _pqs_refresh_quarter(day,tasks):
     """Backtest startup only. Fit 15 months, validate on next 3 months.
@@ -3594,6 +3600,15 @@ def _pqs_refresh_quarter(day,tasks):
     _PQS_ROLLOVER_ATTEMPTED.add(q)
     path=_pqs_rollover_path(q)
     if path.is_file():return
+    rejected_path=path.with_suffix('.rejected.json')
+    if rejected_path.is_file():
+        try:
+            record=json.loads(rejected_path.read_text())
+            if record.get('quarter')==q and record.get('status')=='validation_rejected':
+                print(f'PQS {q}: previous validation rejection recorded; retaining validated model',file=sys.stderr,flush=True)
+                return
+        except (OSError,ValueError,TypeError):pass
+    print(f'PQS {q}: preparing quarterly model from completed history...', file=sys.stderr, flush=True)
     try:
         from sklearn.ensemble import HistGradientBoostingClassifier
         import tempfile
@@ -3608,18 +3623,22 @@ def _pqs_refresh_quarter(day,tasks):
         previous=_pqs_select((start-pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
         columns=previous['columns']
         X=[];P=[];D=[];F=[]
-        for task in hist:
+        print(f'PQS {q}: replaying {len(hist)} historical sessions...', file=sys.stderr, flush=True)
+        for number,task in enumerate(hist,1):
             d,arr,rows,_=_prepare_combined(task)
             for r in rows:
                 f=_pqs_features(arr,r,rows,context[d],True)
                 X.append([float(f.get(c,0.)) for c in columns])
                 P.append(r[3]);D.append(d);F.append(f)
+            if number%5==0 or number==len(hist):
+                print(f'PQS {q}: processed {number}/{len(hist)} sessions', file=sys.stderr, flush=True)
         X=np.asarray(X);P=np.asarray(P);D=np.asarray(D)
         train=D<split;valid=~train
         if train.sum()<150 or valid.sum()<50 or len(set(P[train]>0))<2:
             raise ValueError('insufficient training/validation trades')
         clf=HistGradientBoostingClassifier(max_iter=35,max_leaf_nodes=8,
                     min_samples_leaf=30,l2_regularization=3,random_state=0)
+        print(f'PQS {q}: fitting and validating quarterly model...', file=sys.stderr, flush=True)
         clf.fit(X[train],P[train]>0)
         trees=[]
         for pred in clf._predictors:
@@ -3643,6 +3662,18 @@ def _pqs_refresh_quarter(day,tasks):
         # and strictly fewer losing trades. Fixed reservation comparison.
         if not (pnl[new].sum()>=pnl[old].sum() and
                 sum(pnl[new]>0)>=sum(pnl[old]>0) and sum(pnl[new]<0)<sum(pnl[old]<0)):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
+            try:
+                with os.fdopen(fd,'w') as out:
+                    json.dump({'quarter':q,'status':'validation_rejected',
+                               'train_start':begin,'validation_start':split,'end_exclusive':end,
+                               'old_wins':int(sum(pnl[old]>0)),'new_wins':int(sum(pnl[new]>0)),
+                               'old_losses':int(sum(pnl[old]<0)),'new_losses':int(sum(pnl[new]<0)),
+                               'old_pnl':float(pnl[old].sum()),'new_pnl':float(pnl[new].sum())},out,allow_nan=False)
+                os.replace(tmp,rejected_path)
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
             raise ValueError('candidate failed chronological validation')
         path.parent.mkdir(parents=True,exist_ok=True)
         fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
@@ -3655,7 +3686,7 @@ def _pqs_refresh_quarter(day,tasks):
             if os.path.exists(tmp):os.unlink(tmp)
         print('PQS quarterly candidate validated and saved:',q,flush=True)
     except Exception as exc:
-        print('PQS quarterly refresh retained previous model:',q,str(exc),flush=True)
+        print('PQS quarterly refresh retained previous model:',q,str(exc),file=sys.stderr,flush=True)
 
 
 def _pqs_reject(day,d,row,prior,context):
@@ -3928,7 +3959,7 @@ def _replay_batch(tasks,paths,workers,day_overlay=None):
     if not tasks:return data_map,base_map,ict_by_year,details
     selected={t[0] for t in tasks}
     groups={y:{d for d in selected if d.startswith(y)} for y in {d[:4] for d in selected}}
-    print('Fresh pullback sessions:',len(tasks),flush=True)
+    print('Fresh pullback sessions:',len(tasks),file=sys.stderr,flush=True)
     with ProcessPoolExecutor(max_workers=workers) as pool:
         ifutures=[]
         replay_paths=list(paths)
@@ -3946,10 +3977,10 @@ def _replay_batch(tasks,paths,workers,day_overlay=None):
         futures=[pool.submit(_prepare_combined,t) for t in tasks]
         for i,f in enumerate(as_completed(futures),1):
             day,d,rows,full=f.result();data_map[day]=d;base_map[day]=rows;details.extend(full)
-            if i%25==0 or i==len(futures):print(f'Processed {i}/{len(futures)} pullback sessions',flush=True)
+            if i%25==0 or i==len(futures):print(f'Processed {i}/{len(futures)} pullback sessions',file=sys.stderr,flush=True)
         for f in ifutures:
             y,r=f.result();ict_by_year[y]=r
-            print('ICT V38',y,'filled trades in selected sessions:',len(r),flush=True)
+            print('ICT V38',y,'filled trades in selected sessions:',len(r),file=sys.stderr,flush=True)
     return data_map,base_map,ict_by_year,details
 
 def _old_style_combined(base_map,extra,details,days,show_entries=False):
@@ -5140,6 +5171,7 @@ def combined_main():
         others=[pd.read_csv(p,float_precision='round_trip') for p in paths if p!=master_path]
         synced_raw=pd.concat([exc.merged,*others],ignore_index=True)
     if a.live_workbook and not a.date:parser.error('--live-workbook requires --date')
+    print('Loading complete NIFTY sessions from yearly CSVs...',file=sys.stderr,flush=True)
     if a.date:
         try:live_frame,live_source=_live_day_from_workbook(day,a.data_dir,a.live_workbook)
         except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
@@ -5164,6 +5196,7 @@ def combined_main():
         return (not a.date or d==a.date) and (not a.year or d.startswith(str(a.year))) and (not a.month or int(d[5:7])==a.month)
     selected=[t for t in tasks if chosen(t)]
     if not selected and not a.train_model:parser.error('No complete regular sessions in selected date range')
+    print(f'Loaded {len(tasks)} complete sessions; selected {len(selected)} for this run.',file=sys.stderr,flush=True)
     for qday in sorted({t[0][:4]+'-'+str(1+3*((int(t[0][5:7])-1)//3)).zfill(2)+'-01' for t in selected}):
         _pqs_refresh_quarter(qday,tasks)
     fingerprint=_model_fingerprint(paths)
@@ -5221,11 +5254,12 @@ def combined_main():
     print_disabled_entry_types()
     print('Requested report sessions:',len(selected),'Excluded invalid sessions:',excluded,flush=True)
     if bundle is None:
-        print('One-time training required: 2023–2025 (model only will be cached).',flush=True)
+        print('One-time training required: 2023–2025 (model only will be cached).',file=sys.stderr,flush=True)
         selected_days={t[0] for t in selected} if not a.train_model else set()
         batch=[t for t in tasks if t[0]<'2026' or t[0] in selected_days]
         data_map,base_map,ict,details=_replay_batch(batch,paths,a.workers,day_overlay)
         records=_quality_records(data_map,base_map,ict)
+        print('Fitting ICT quality model from historical candidates...',file=sys.stderr,flush=True)
         bundle=_fit_quality(records)
         # Atomic write: local trusted model artifact, not a cached trade list.
         fd,tmp=tempfile.mkstemp(prefix=cache.stem,suffix='.tmp',dir=cache.parent)
