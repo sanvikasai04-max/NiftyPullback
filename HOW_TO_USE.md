@@ -41,6 +41,8 @@ Use your installed Python or activate the virtual environment before running the
 
 At startup, the backtest checks `data/nifty_2026_dec*.xlsx` (case insensitive) and adds complete December 2026 sessions missing from `data/NIFTY_2026_1min.csv`. Dates already present are left unchanged; repeated runs do not duplicate them. The Excel workbook stays unchanged. Incomplete or invalid new sessions are skipped with a message. Install the Excel dependency with `python -m pip install -r requirements.txt`. Close the yearly CSV in Excel before running so Windows can replace it safely. The sync keeps a `.bak` copy if it needs the direct-write fallback. If the yearly CSV is fully locked, this run uses the merged data in memory and prints that the master was not saved; close Excel and rerun to persist the missing dates. The backtest prints results without creating report files.
 
+Every backtest startup also updates `data/NIFTY_2027_1min.xlsx` from complete `nifty_2027_*.xlsx` monthly files in `data/` or `live/nifty_fetch/`. Existing dates are preserved, and incomplete days are skipped. Close the 2027 master workbook in Excel before running. The 2027 backtest itself still requires a trained PQS V3 model for 2027 Q1.
+
 ```powershell
 # All four years (default SMC59 profile)
 python -B backtest/backtest.py

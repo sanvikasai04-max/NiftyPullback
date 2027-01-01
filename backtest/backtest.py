@@ -3379,7 +3379,8 @@ def _replay_prepared(day,d,p,rows):
                    float(r.get('mfe_before_original_sl',r['mfe']))) for r in tr], tr
 
 def _ict_from_csv(path,selected=None,day_overlay=None):
-    source=pd.read_csv(path,parse_dates=['datetime'])
+    source=(pd.read_csv(path,parse_dates=['datetime']) if path.is_file() else
+            pd.DataFrame({'datetime':pd.Series(dtype='datetime64[ns]'),**{k:pd.Series(dtype=float) for k in OHLC}}))
     if day_overlay is not None:
         day_overlay=day_overlay.copy()
         day_overlay[OHLC]=day_overlay[OHLC].apply(pd.to_numeric,errors='raise')
@@ -3490,6 +3491,8 @@ def _pqs_context_from_tasks(tasks):
 def _pqs_live_context(day):
     if day<'2025':return (float('nan'),float('nan'))
     if day not in _PQS_LIVE_HISTORY:
+        from sync_monthly_data import sync_yearly_masters
+        sync_yearly_masters(ROOT/'data')
         paths=[ROOT/'data'/f'NIFTY_{y}_1min.csv' for y in (int(day[:4])-1,int(day[:4]))]
         paths=[p for p in paths if p.is_file()]
         if not paths:raise ValueError('PQS V3 requires existing NIFTY yearly CSV history in data/')
@@ -3550,10 +3553,114 @@ def _pqs_predict(z,f):
         score+=tree[i][1]
     return float(1/(1+np.exp(-score)))
 
+
+_PQS_ROLLOVER_ATTEMPTED=set()
+_PQS_ROLLOVER_LOADED={}
+def _pqs_rollover_path(q):
+    return Path(__file__).parent/'pqs_quarterly'/f'{q}.json'
+
+def _pqs_select(day):
+    versions=_pqs_models()
+    if day<'2025':return versions['raw']
+    q=_pqs_quarter(day)
+    models=dict(versions['quarters'])
+    # Only locally validated models, never a future quarter.
+    for path in sorted(_pqs_rollover_path(q).parent.glob('????Q?.json')):
+        k=path.stem
+        if k>q or k in models:continue
+        try:
+            stamp=path.stat().st_mtime_ns
+            cached=_PQS_ROLLOVER_LOADED.get(k)
+            if cached is None or cached[0]!=stamp:
+                obj=json.loads(path.read_text())
+                if obj['quarter']!=k or obj['schema']!=1 or not obj['validated']:continue
+                model=obj['model']
+                if model['columns']!=versions['quarters'][max(versions['quarters'])]['columns']:continue
+                if not model['trees'] or not 0<=model['limit']<=1:continue
+                _PQS_ROLLOVER_LOADED[k]=(stamp,model)
+            models[k]=_PQS_ROLLOVER_LOADED[k][1]
+        except (OSError,ValueError,KeyError,TypeError):continue
+    eligible=[k for k in models if k<=q and models[k] is not None]
+    if not eligible:raise ValueError('No historical PQS model available for '+q)
+    return models[max(eligible)]
+
+def _pqs_refresh_quarter(day,tasks):
+    """Backtest startup only. Fit 15 months, validate on next 3 months.
+    Keep original embedded models immutable; retain prior model on any failure.
+    """
+    q=_pqs_quarter(day)
+    versions=_pqs_models()
+    if q<=max(versions['quarters']) or q in _PQS_ROLLOVER_ATTEMPTED:return
+    _PQS_ROLLOVER_ATTEMPTED.add(q)
+    path=_pqs_rollover_path(q)
+    if path.is_file():return
+    try:
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        import tempfile
+        start=pd.Timestamp(year=int(q[:4]),month=1+3*(int(q[-1])-1),day=1)
+        begin=(start-pd.DateOffset(months=18)).strftime('%Y-%m-%d')
+        split=(start-pd.DateOffset(months=3)).strftime('%Y-%m-%d')
+        end=start.strftime('%Y-%m-%d')
+        hist=[t for t in tasks if begin<=t[0]<end]
+        if len(hist)<250 or sum(t[0]>=split for t in hist)<40:
+            raise ValueError('insufficient completed historical sessions')
+        context=_pqs_context_from_tasks(tasks)
+        previous=_pqs_select((start-pd.Timedelta(days=1)).strftime('%Y-%m-%d'))
+        columns=previous['columns']
+        X=[];P=[];D=[];F=[]
+        for task in hist:
+            d,arr,rows,_=_prepare_combined(task)
+            for r in rows:
+                f=_pqs_features(arr,r,rows,context[d],True)
+                X.append([float(f.get(c,0.)) for c in columns])
+                P.append(r[3]);D.append(d);F.append(f)
+        X=np.asarray(X);P=np.asarray(P);D=np.asarray(D)
+        train=D<split;valid=~train
+        if train.sum()<150 or valid.sum()<50 or len(set(P[train]>0))<2:
+            raise ValueError('insufficient training/validation trades')
+        clf=HistGradientBoostingClassifier(max_iter=35,max_leaf_nodes=8,
+                    min_samples_leaf=30,l2_regularization=3,random_state=0)
+        clf.fit(X[train],P[train]>0)
+        trees=[]
+        for pred in clf._predictors:
+            nodes=pred[0].nodes
+            trees.append([[int(n['is_leaf']),float(n['value']),int(n['feature_idx']),
+                           float(n['num_threshold']),int(n['left']),int(n['right']),
+                           bool(n['missing_go_to_left'])] for n in nodes])
+        candidate={'columns':columns,'bias':float(clf._baseline_prediction.ravel()[0]),
+                   'limit':previous['limit'],'strict':previous['strict'],'trees':trees}
+        ids=np.flatnonzero(valid)
+        if not np.allclose([_pqs_predict(candidate,F[i]) for i in ids],
+                           clf.predict_proba(X[valid])[:,1],atol=1e-9):
+            raise ValueError('candidate serialization mismatch')
+        def keep(model,i):
+            f=F[i];score=_pqs_predict(model,f)
+            if f['mom30']>versions['override_mom30'] and f['htfbos15']>0:return True
+            return score>=model['limit'] if model['strict'] else score>model['limit']
+        old=np.array([keep(previous,i) for i in ids]);new=np.array([keep(candidate,i) for i in ids])
+        pnl=P[valid]
+        # Conservative acceptance: no reduction in validation winners or net PnL,
+        # and strictly fewer losing trades. Fixed reservation comparison.
+        if not (pnl[new].sum()>=pnl[old].sum() and
+                sum(pnl[new]>0)>=sum(pnl[old]>0) and sum(pnl[new]<0)<sum(pnl[old]<0)):
+            raise ValueError('candidate failed chronological validation')
+        path.parent.mkdir(parents=True,exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
+        try:
+            with os.fdopen(fd,'w') as out:
+                json.dump({'schema':1,'quarter':q,'validated':True,'model':candidate,
+                           'train_start':begin,'validation_start':split,'end_exclusive':end},out,allow_nan=False)
+            os.replace(tmp,path)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+        print('PQS quarterly candidate validated and saved:',q,flush=True)
+    except Exception as exc:
+        print('PQS quarterly refresh retained previous model:',q,str(exc),flush=True)
+
+
 def _pqs_reject(day,d,row,prior,context):
     versions=_pqs_models();adaptive=day>='2025'
-    z=versions['quarters'].get(_pqs_quarter(day)) if adaptive else versions['raw']
-    if z is None:raise ValueError('No trained PQS V3 model for '+_pqs_quarter(day)+'; refresh the quarterly model before monitoring')
+    z=_pqs_select(day)
     f=_pqs_features(d,row,prior,context,adaptive)
     score=_pqs_predict(z,f)
     reject=score<z['limit'] if z['strict'] else score<=z['limit']
@@ -3824,7 +3931,12 @@ def _replay_batch(tasks,paths,workers,day_overlay=None):
     print('Fresh pullback sessions:',len(tasks),flush=True)
     with ProcessPoolExecutor(max_workers=workers) as pool:
         ifutures=[]
-        for p in paths:
+        replay_paths=list(paths)
+        if day_overlay is not None:
+            for y in set(day_overlay.datetime.dt.year):
+                if not any(p.stem.split('_')[1]==str(y) for p in replay_paths):
+                    replay_paths.append(paths[0].parent/f'NIFTY_{y}_1min.csv')
+        for p in replay_paths:
             year=p.stem.split('_')[1]
             if year not in groups:continue
             overlay=(day_overlay[day_overlay.datetime.dt.year.eq(int(year))]
@@ -4984,7 +5096,7 @@ def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
     parser.add_argument('--workers',type=int,default=4)
-    parser.add_argument('--year',type=int,choices=[2023,2024,2025,2026])
+    parser.add_argument('--year',type=int)
     parser.add_argument('--month',type=int,choices=range(1,13))
     parser.add_argument('--date','--day',dest='date')
     parser.add_argument('--print-trades','--print-entries',action='store_true')
@@ -4998,21 +5110,25 @@ def combined_main():
     parser.add_argument('--disable-depth3',action='store_true',help='Disable frozen Depth3 fixed-reservation screening')
     a=parser.parse_args()
     if a.workers<1:parser.error('--workers must be positive')
+    from sync_monthly_data import sync_yearly_masters
+    sync_yearly_masters(a.data_dir)
     if a.date:
         try: day=datetime.date.fromisoformat(a.date)
         except ValueError:parser.error('--date must be YYYY-MM-DD')
         if a.date!=day.isoformat():parser.error('--date must be YYYY-MM-DD')
         if a.year and a.year!=day.year or a.month and a.month!=day.month:parser.error('Conflicting date filter')
-        if not 2023<=day.year<=2026:parser.error('Year must be 2023–2026')
         a.year=day.year;a.month=day.month
     if a.month and not a.year:parser.error('--month requires --year')
-    paths=[a.data_dir/f'NIFTY_{y}_1min.csv' for y in range(2023,2027)]
-    for path in paths:
-        if not path.is_file():parser.error(f'Missing required file: {path}')
+    paths=sorted(p for p in a.data_dir.glob('NIFTY_*_1min.csv')
+                 if p.stem.split('_')[1].isdigit() and len(p.stem.split('_')[1])==4)
+    for y in (2023,2024,2025):
+        if a.data_dir/f'NIFTY_{y}_1min.csv' not in paths:
+            parser.error(f'Missing ICT training history: NIFTY_{y}_1min.csv')
+    if a.year and a.year<2023:parser.error('Year must be 2023 or later')
     day_overlay=None;synced_raw=None
     try:
         from sync_monthly_data import sync_december_data,MasterLockedError
-        sync_december_data(a.data_dir)
+        if (a.data_dir/'NIFTY_2026_1min.csv').exists():sync_december_data(a.data_dir)
     except MasterLockedError as exc:
         master_path=a.data_dir/'NIFTY_2026_1min.csv'
         current=pd.read_csv(master_path,usecols=['datetime'],parse_dates=['datetime'])
@@ -5028,6 +5144,8 @@ def combined_main():
         try:live_frame,live_source=_live_day_from_workbook(day,a.data_dir,a.live_workbook)
         except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
         if live_frame is not None:
+            history,_=sessions(paths)
+            _pqs_refresh_quarter(day.isoformat(),history)
             _print_live_day(day,live_frame,live_source,paths)
             return
         try:day_overlay,source=_complete_day_from_workbook(day,a.data_dir,a.live_workbook)
@@ -5046,6 +5164,8 @@ def combined_main():
         return (not a.date or d==a.date) and (not a.year or d.startswith(str(a.year))) and (not a.month or int(d[5:7])==a.month)
     selected=[t for t in tasks if chosen(t)]
     if not selected and not a.train_model:parser.error('No complete regular sessions in selected date range')
+    for qday in sorted({t[0][:4]+'-'+str(1+3*((int(t[0][5:7])-1)//3)).zfill(2)+'-01' for t in selected}):
+        _pqs_refresh_quarter(qday,tasks)
     fingerprint=_model_fingerprint(paths)
     cache=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
     bundle=None
@@ -5083,6 +5203,13 @@ def combined_main():
                 if bundle is None and depth3_backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,depth3_backup):
                     bundle=payload['bundle']
                     joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
+                rollover_backup=Path(__file__).parent/'backtest_before_rollover.py'
+                if (bundle is None and rollover_backup.is_file()
+                        and hashlib.sha256(rollover_backup.read_bytes()).hexdigest()=='b422e59b52b1ed253224129ee4760735cb4596d4f5c6f4b97e166665b8993817'
+                        and payload.get('fingerprint')==_model_fingerprint(paths,rollover_backup)):
+                    bundle=payload['bundle']
+                    joblib.dump({'fingerprint':fingerprint,'bundle':bundle},cache)
+                    print('Migrated unchanged ICT model for rollover update.',flush=True)
                 # Users may preserve the precise prior backtest.py before this live-only update.
                 backup=Path(__file__).parent/'backtest_before_live.py'
                 if bundle is None and backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,backup):
