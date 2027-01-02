@@ -3446,6 +3446,8 @@ def _load_live_quality_model():
     """Read only the trusted model produced locally by --train-model. No fitting during monitoring."""
     import joblib
     path=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
+    if not path.is_file():
+        path=Path(__file__).parent/'ml_quarterly'/'legacy_ict_backup.joblib'
     if not path.is_file():raise ValueError('ICT model missing; copy your own trained model or run backtest --train-model once')
     try:
         payload=joblib.load(path);model,threshold,n=payload['bundle']
@@ -3561,7 +3563,7 @@ def _pqs_rollover_path(q):
 
 _PQS_ACTIVE_LOGGED=set()
 
-def _pqs_select(day):
+def _pqs_select_legacy(day):
     versions=_pqs_models()
     if day<'2025':return versions['raw']
     q=_pqs_quarter(day)
@@ -3590,6 +3592,11 @@ def _pqs_select(day):
         print(f'PQS requested={q} active={active} mode=validated inference',file=sys.stderr,flush=True)
     return models[active]
 
+def _pqs_select(day):
+    if day<'2027' and _QUARTER_OVERRIDE is None:return _pqs_select_legacy(day)
+    z=_quarter_models(day)['pqs']['model']
+    return z if z is not None else _pqs_select_legacy(min(day,'2026-12-31'))
+
 def _pqs_refresh_quarter(day,tasks):
     """Backtest startup only. Fit 15 months, validate on next 3 months.
     Keep original embedded models immutable; retain prior model on any failure.
@@ -3616,7 +3623,7 @@ def _pqs_refresh_quarter(day,tasks):
         begin=(start-pd.DateOffset(months=18)).strftime('%Y-%m-%d')
         split=(start-pd.DateOffset(months=3)).strftime('%Y-%m-%d')
         end=start.strftime('%Y-%m-%d')
-        hist=[t for t in tasks if begin<=t[0]<end]
+        hist=[t for t in tasks if '2023-01-01'<=t[0]<end]
         if len(hist)<250 or sum(t[0]>=split for t in hist)<40:
             raise ValueError('insufficient completed historical sessions')
         context=_pqs_context_from_tasks(tasks)
@@ -3636,45 +3643,33 @@ def _pqs_refresh_quarter(day,tasks):
         train=D<split;valid=~train
         if train.sum()<150 or valid.sum()<50 or len(set(P[train]>0))<2:
             raise ValueError('insufficient training/validation trades')
-        clf=HistGradientBoostingClassifier(max_iter=35,max_leaf_nodes=8,
-                    min_samples_leaf=30,l2_regularization=3,random_state=0)
-        print(f'PQS {q}: fitting and validating quarterly model...', file=sys.stderr, flush=True)
-        clf.fit(X[train],P[train]>0)
-        trees=[]
-        for pred in clf._predictors:
-            nodes=pred[0].nodes
-            trees.append([[int(n['is_leaf']),float(n['value']),int(n['feature_idx']),
-                           float(n['num_threshold']),int(n['left']),int(n['right']),
-                           bool(n['missing_go_to_left'])] for n in nodes])
-        candidate={'columns':columns,'bias':float(clf._baseline_prediction.ravel()[0]),
-                   'limit':previous['limit'],'strict':previous['strict'],'trees':trees}
         ids=np.flatnonzero(valid)
-        if not np.allclose([_pqs_predict(candidate,F[i]) for i in ids],
-                           clf.predict_proba(X[valid])[:,1],atol=1e-9):
-            raise ValueError('candidate serialization mismatch')
+        pnl=P[valid]
         def keep(model,i):
             f=F[i];score=_pqs_predict(model,f)
             if f['mom30']>versions['override_mom30'] and f['htfbos15']>0:return True
             return score>=model['limit'] if model['strict'] else score>model['limit']
-        old=np.array([keep(previous,i) for i in ids]);new=np.array([keep(candidate,i) for i in ids])
-        pnl=P[valid]
-        # Conservative acceptance: no reduction in validation winners or net PnL,
-        # and strictly fewer losing trades. Fixed reservation comparison.
-        if not (pnl[new].sum()>=pnl[old].sum() and
-                sum(pnl[new]>0)>=sum(pnl[old]>0) and sum(pnl[new]<0)<sum(pnl[old]<0)):
-            path.parent.mkdir(parents=True,exist_ok=True)
-            fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
-            try:
-                with os.fdopen(fd,'w') as out:
-                    json.dump({'quarter':q,'status':'validation_rejected',
-                               'train_start':begin,'validation_start':split,'end_exclusive':end,
-                               'old_wins':int(sum(pnl[old]>0)),'new_wins':int(sum(pnl[new]>0)),
-                               'old_losses':int(sum(pnl[old]<0)),'new_losses':int(sum(pnl[new]<0)),
-                               'old_pnl':float(pnl[old].sum()),'new_pnl':float(pnl[new].sum())},out,allow_nan=False)
-                os.replace(tmp,rejected_path)
-            finally:
-                if os.path.exists(tmp):os.unlink(tmp)
-            raise ValueError('candidate failed chronological validation')
+        old=np.array([keep(previous,i) for i in ids])
+        def metrics(mask):
+            v=pnl[mask]; equity=np.r_[0.,np.cumsum(v)]
+            return (float(v.sum()),int(sum(v>0)),int(sum(v<0)),float(v[v>0].sum()/max(1e-12,-v[v<0].sum())),float(max(np.maximum.accumulate(equity)-equity)))
+        baseline=metrics(old); best=None
+        print(f'PQS {q} EXISTING metrics={baseline}',flush=True)
+        for method,lower in [('ROLLING',begin),('EXPANDING','2023-01-01')]:
+            mask=train & (D>=lower)
+            if mask.sum()<150 or len(set(P[mask]>0))<2:continue
+            clf=HistGradientBoostingClassifier(max_iter=35,max_leaf_nodes=8,min_samples_leaf=30,l2_regularization=3,random_state=0).fit(X[mask],P[mask]>0)
+            trees=[]
+            for pred in clf._predictors:
+                trees.append([[int(n['is_leaf']),float(n['value']),int(n['feature_idx']),float(n['num_threshold']),int(n['left']),int(n['right']),bool(n['missing_go_to_left'])] for n in pred[0].nodes])
+            candidate={'columns':columns,'bias':float(clf._baseline_prediction.ravel()[0]),'limit':previous['limit'],'strict':previous['strict'],'trees':trees,'training_method':method,'training_start':lower,'validation_start':split,'end_exclusive':end}
+            if not np.allclose([_pqs_predict(candidate,F[i]) for i in ids],clf.predict_proba(X[valid])[:,1],atol=1e-9):raise ValueError('candidate serialization mismatch')
+            new=np.array([keep(candidate,i) for i in ids]); m=metrics(new)
+            print(f'PQS {q} {method} metrics={m}',flush=True)
+            if m[0]>=baseline[0] and m[1]>=baseline[1] and m[2]<baseline[2] and m[3]>=baseline[3] and m[4]<=baseline[4] and not np.any(old & ~new & (pnl>0)):
+                if best is None or m[0]>best[0][0]:best=(m,candidate,lower)
+        if best is None:raise ValueError('both candidates failed validation; existing retained')
+        _,candidate,begin=best
         path.parent.mkdir(parents=True,exist_ok=True)
         fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
         try:
@@ -3690,7 +3685,7 @@ def _pqs_refresh_quarter(day,tasks):
 
 
 def _pqs_reject(day,d,row,prior,context):
-    versions=_pqs_models();adaptive=day>='2025'
+    versions=_pqs_models();adaptive=day>='2025' or (_QUARTER_OVERRIDE is not None and _QUARTER_OVERRIDE['pqs']['model'] is not None)
     z=_pqs_select(day)
     f=_pqs_features(d,row,prior,context,adaptive)
     score=_pqs_predict(z,f)
@@ -3857,6 +3852,29 @@ def _core7_live_filter(d,base,audit,pos,previous,enabled):
 
 # ---- End CORE7 ----
 
+_ML_CONFIG_LOGGED=set()
+def print_ml_configuration(day,mode,core7=True,p51=True,v3=True,depth3=True,bundle=None):
+    q=_pqs_quarter(day)
+    models=_quarter_models(day); manifest=_QUARTER_PIN_MANIFEST[day] if day in _QUARTER_PIN_MANIFEST else _quarter_manifest(day)
+    key=(q,mode,core7,p51,v3,depth3,manifest['quarter'] if manifest else None,tuple((v['method'],v['version']) for v in models.values()))
+    if key in _ML_CONFIG_LOGGED:return
+    _ML_CONFIG_LOGGED.add(key)
+    def label(k):
+        v=models[k];z=v['model']
+        if k=='pqs' and z is None:
+            version='2023-24 RAW' if day<'2025' else min(q,'2026Q4')
+            return 'EXISTING | '+version
+        return f"{v['method']} | {v['version']}"+(f" | threshold={z['limit']:.8f}" if z is not None else '')
+    lines={'Mode':mode,'Active Quarter':q,'Quarterly Selection':'ENABLED (2027 onward)','Rolling Training':'ENABLED','Expanding Training':'ENABLED','Existing Comparison':'ENABLED','Old Model Fallback':'ENABLED','Model Version Backup':'ENABLED (immutable quarter snapshots)',
+           'ICT ML':label('ict')+(f' | threshold={bundle[1]:.8f}' if models['ict']['model'] is None and bundle is not None else ''),'PQS V3':label('pqs')+f" | threshold={_pqs_select(day)['limit']:.8f}" if models['pqs']['model'] is None else label('pqs'),
+           'Depth3':(label('depth3')+(f" | threshold={DEPTH3_THRESHOLD:.8f}" if models['depth3']['model'] is None else '')) if depth3 else 'OFF',
+           'CORE7':'ON' if core7 else 'OFF','P51 Protection':'ON' if p51 else 'OFF','Selective V3':'ON' if v3 else 'OFF',
+           'Selection Status':('HISTORICAL BASELINE' if q<'2027Q1' else ('VALIDATED '+manifest['quarter'] if manifest and manifest['quarter']==q else 'FALLBACK / QUARTER NOT PREPARED')),
+           'Future Data Leakage':'DATE GUARD ON; historical baseline in-sample / retrospective; full audit required'}
+    print('========== ML MODEL CONFIGURATION ==========',flush=True)
+    for k,v in lines.items():print(f'{k:21}: {v}',flush=True)
+    print('============================================',flush=True)
+
 def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS,bundle=None,pqs_context=None,enable_core7=None,enable_v3=None,enable_p51=None,option_snapshots=None,r14_adr=None,enable_depth3=True):
     """Shared chronological prefix replay for SHADOW alerts. Last bar is observed open only.
     Reuse original pullback scheduler, FVG/OTE candidate detection, V38 entry stream,
@@ -3874,6 +3892,11 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
     core7_live=CORE7_LIVE_ENABLED if enable_core7 is None else bool(enable_core7)
     v3_live=V3_FIXED_LIVE_ENABLED if enable_v3 is None else bool(enable_v3)
     p51_live=P51_ENABLED if enable_p51 is None else bool(enable_p51)
+    if day not in _QUARTER_DAY_PIN:
+        _QUARTER_PIN_MANIFEST.clear();_QUARTER_DAY_PIN.clear()
+        _QUARTER_PIN_MANIFEST[day]=_quarter_manifest(day)
+        _QUARTER_DAY_PIN[day]=_quarter_models(day)
+    print_ml_configuration(day,"PAPER / PREFIX",core7_live,p51_live,v3_live,enable_depth3,bundle)
     if len(t)<32:
         actual,audit,actual_pos=_pqs_live_filter(day,d,base,audit,pos,pqs_context)
         actual,audit,actual_pos=_core7_live_filter(d,actual,audit,actual_pos,previous,core7_live)
@@ -3882,7 +3905,7 @@ def run_live_session(day,g,previous=None,profile=PROFILE,options=DEFAULT_OPTIONS
         actual,audit,actual_pos=_r14_live_filter(day,d,actual,audit,actual_pos,previous,option_snapshots,r14_adr)
         return _depth3_live_filter(d,actual,audit,actual_pos,enable_depth3)
     if bundle is None:bundle=_load_live_quality_model()
-    model,lim,n=bundle
+    model,lim,n=_quarter_ict_bundle(day,bundle)
     import contextlib,io,datetime
     with contextlib.redirect_stdout(io.StringIO()):
         signals=_ict_v38([(datetime.date.fromisoformat(day),np.column_stack([o,h,l,c]),t)],entry_stream=True)
@@ -5078,8 +5101,10 @@ def _depth3_features(row,d):
 def _depth3_decision(row,d):
     f=_depth3_features(row,d)
     if f is None:return False,None,None
-    score=_depth3_score(f)
-    return score>=DEPTH3_THRESHOLD and f['range5']<=DEPTH3_VOLATILITY_MAX,score,f['range5']
+    z=_quarter_models(row['date'])['depth3']['model']
+    score=_pqs_predict(z,f) if z is not None else _depth3_score(f)
+    limit=z['limit'] if z is not None else DEPTH3_THRESHOLD
+    return score>=limit and f['range5']<=DEPTH3_VOLATILITY_MAX,score,f['range5']
 
 def _depth3_live_filter(d,base,audit,pos,enabled=True):
     """Keep shadow reservations; veto broker-facing entry using completed bars."""
@@ -5123,6 +5148,228 @@ def _depth3_report_filter(actual,extra,primary,ict,data_map,days):
     return aa,ee,kept
 
 
+# ---- Unified quarterly champion/challenger (2027 onward) ----
+# Historical baseline is intentionally unchanged. No fit in the minute loop.
+_QUARTER_OVERRIDE = None
+_QUARTER_CACHE = {}
+_QUARTER_DAY_PIN = {}
+_QUARTER_PIN_MANIFEST = {}
+_QUARTER_KEYS = ('ict','pqs','depth3')
+
+def _quarter_path(q):
+    return Path(__file__).parent/'ml_quarterly'/f'{q}.json'
+
+def _quarter_start(q):
+    if len(q)!=6 or q[4]!='Q' or q[-1] not in '1234' or not q[:4].isdigit():
+        raise ValueError('Use YYYYQ1 ... YYYYQ4')
+    return pd.Timestamp(year=int(q[:4]),month=1+3*(int(q[-1])-1),day=1)
+
+def _quarter_existing():
+    return {k:dict(method='EXISTING',version='LEGACY',model=None) for k in _QUARTER_KEYS}
+
+def _quarter_manifest(day):
+    q=_pqs_quarter(day)
+    if q<'2027Q1':return None
+    for path in sorted(_quarter_path(q).parent.glob('????Q?.json'),reverse=True):
+        if path.stem>q or path.stem<'2027Q1':continue
+        try:
+            stamp=path.stat().st_mtime_ns; cached=_QUARTER_CACHE.get(path)
+            if cached and cached[0]==stamp:return cached[1]
+            m=json.loads(path.read_text())
+            if m['schema']!=1 or m['quarter']!=path.stem or m['end_exclusive']!=_quarter_start(path.stem).strftime('%Y-%m-%d') or m['status']!='VALIDATED':continue
+            split=( _quarter_start(path.stem)-pd.DateOffset(months=3)).strftime('%Y-%m-%d')
+            if m['validation_start']!=split or set(m['models'])!=set(_QUARTER_KEYS):continue
+            for k,v in m['models'].items():
+                z=v['model']
+                if v['method'] not in ('EXISTING','ROLLING','EXPANDING'):raise ValueError('method')
+                if z is None:
+                    if v['version']!='LEGACY':raise ValueError('legacy version')
+                    continue
+                if v['version']>path.stem or v['train_end_exclusive']>split:raise ValueError('future model')
+                cols=z['columns']
+                expected=list(range(54)) if k=='ict' else (_DEPTH3_COLUMNS if k=='depth3' else _pqs_models()['quarters'][max(_pqs_models()['quarters'])]['columns'])
+                if cols!=expected or not z['trees'] or not 0<=z['limit']<=1 or not math.isfinite(z['bias']):raise ValueError('incompatible model')
+            _QUARTER_CACHE[path]=(stamp,m)
+            return m
+        except (OSError,ValueError,KeyError,TypeError,IndexError):
+            continue
+    return None
+
+def _quarter_models(day):
+    if _QUARTER_OVERRIDE is not None:return _QUARTER_OVERRIDE
+    if day in _QUARTER_DAY_PIN:return _QUARTER_DAY_PIN[day]
+    m=_quarter_manifest(day)
+    return m['models'] if m else _quarter_existing()
+
+class _QuarterICTTree:
+    n_features_in_=54
+    def __init__(self,z):self.z=z
+    def predict_proba(self,X):
+        p=np.array([_pqs_predict(self.z,dict(enumerate(x))) for x in X])
+        return np.column_stack((1-p,p))
+
+def _quarter_ict_bundle(day,legacy):
+    z=_quarter_models(day)['ict']['model']
+    return (_QuarterICTTree(z),z['limit'],z['n']) if z is not None else legacy
+
+def _quarter_apply_quality(records,base_map,data_map,bundle):
+    grouped={}
+    for r in records:grouped.setdefault(_pqs_quarter(r[0]),[]).append(r)
+    extra={};details=[]
+    for q,rr in sorted(grouped.items()):
+        a,b=_apply_quality(rr,base_map,data_map,_quarter_ict_bundle(rr[0][0],bundle))
+        extra.update(a);details.extend(b)
+    return extra,details
+
+def _quarter_tree(clf,columns,limit,n,**metadata):
+    return dict(columns=columns,bias=float(clf._baseline_prediction.ravel()[0]),limit=float(limit),n=int(n),
+        trees=[[[int(t['is_leaf']),float(t['value']),int(t['feature_idx']),float(t['num_threshold']),int(t['left']),int(t['right']),bool(t['missing_go_to_left'])] for t in p[0].nodes] for p in clf._predictors],**metadata)
+
+def _quarter_stats(rows):
+    rr=sorted(rows,key=lambda r:(r['date'],r['exit_time'],r['entry_time']))
+    p=np.array([float(r['net']) for r in rr]);eq=np.r_[0.,np.cumsum(p)]
+    return dict(trades=len(p),wins=int(sum(p>0)),losses=int(sum(p<0)),pnl=round(float(p.sum()),6),
+        pf=float(p[p>0].sum()/max(1e-12,-p[p<0].sum())),dd=round(float(max(np.maximum.accumulate(eq)-eq)),6))
+
+def _quarter_accept(old,new):
+    return (new['pnl']>=old['pnl'] and new['wins']>=old['wins'] and new['losses']<old['losses']
+        and new['pf']>=old['pf'] and new['dd']<=old['dd'])
+
+def _quarter_evaluate(models,days,dm,bm,details,records,legacy,context,previous,adr,depth=True):
+    global _QUARTER_OVERRIDE
+    import contextlib
+    old=_QUARTER_OVERRIDE;_QUARTER_OVERRIDE=models
+    try:
+        with open(os.devnull,'w') as dev, contextlib.redirect_stdout(dev):
+            rec=[r for r in records if r[0] in days]
+            extra,ict=_apply_quality(rec,bm,dm,_quarter_ict_bundle(min(days),legacy))
+            aa,primary,_=_pqs_report_filter(bm,dm,copy.deepcopy([r for r in details if r['date'] in days]),context,days)
+            aa,primary,_,_=_core7_report_filter(aa,primary,dm,previous,days,CORE7_BACKTEST_ENABLED)
+            if V3_FIXED_BACKTEST_ENABLED:aa,primary=_v3_fixed_report_filter(aa,primary,dm,days)
+            if P51_ENABLED:aa,primary=_p51_report_filter(aa,primary,dm,previous,days)
+            aa,primary=_r14_report_filter(aa,primary,dm,previous,days,adr,extra)
+            if depth:
+                _,_,rows=_depth3_report_filter(aa,extra,primary,ict,dm,days)
+                return rows
+            return primary+ict
+    finally:_QUARTER_OVERRIDE=old
+
+def _quarter_prepare(day,tasks,paths,workers,legacy,day_overlay=None):
+    q=_pqs_quarter(day)
+    if q<'2027Q1':return
+    path=_quarter_path(q)
+    existing=_quarter_manifest(day)
+    if existing and existing['quarter']==q:return
+    start=_quarter_start(q);end=start.strftime('%Y-%m-%d')
+    split=(start-pd.DateOffset(months=3)).strftime('%Y-%m-%d')
+    lower=(start-pd.DateOffset(months=18)).strftime('%Y-%m-%d')
+    hist=[t for t in tasks if '2023-01-01'<=t[0]<end]
+    valid={t[0] for t in hist if t[0]>=split}
+    train={t[0] for t in hist if t[0]<split}
+    if len(train)<250 or len(valid)<40 or (start-pd.Timestamp(max(valid))).days>7:
+        print(f'ML {q}: insufficient completed history; previous models retained',flush=True);return
+    legacy_path=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
+    backup=path.parent/'legacy_ict_backup.joblib'
+    if legacy_path.is_file() and not backup.exists():
+        import tempfile,shutil
+        path.parent.mkdir(parents=True,exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp');os.close(fd)
+        try:
+            shutil.copyfile(legacy_path,tmp)
+            try:os.link(tmp,backup)
+            except FileExistsError:pass
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+    print(f'ML {q}: replay {len(hist)} completed sessions; train before {split}, validation {split} to {end} exclusive',flush=True)
+    try:
+        dm,bm,signals,details=_replay_batch(hist,paths,workers,day_overlay)
+        records=_quality_records(dm,bm,signals)
+        _quarter_fit_replay(q,hist,dm,bm,details,records,legacy)
+    except Exception as exc:
+        print(f'ML {q}: preparation failed; previous models retained: {exc}',file=sys.stderr,flush=True)
+
+def _quarter_fit_replay(q,hist,dm,bm,details,records,legacy):
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    import tempfile,itertools
+    start=_quarter_start(q);end=start.strftime('%Y-%m-%d')
+    split=(start-pd.DateOffset(months=3)).strftime('%Y-%m-%d')
+    lower=(start-pd.DateOffset(months=18)).strftime('%Y-%m-%d')
+    assert all('2023-01-01'<=t[0]<end for t in hist)
+    valid={t[0] for t in hist if t[0]>=split};train={t[0] for t in hist if t[0]<split}
+    previous={d:p for d,_,p in hist};context=_pqs_context_from_tasks(hist);adr=_r14_adr_context(hist)
+    prior_day=(start-pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+    incumbent=copy.deepcopy(_quarter_models(prior_day))
+    pqs_old=incumbent['pqs']['model'] or _pqs_select_legacy(min(prior_day,'2026-12-31'))
+    def evaluate(models,days=valid,depth=True):
+        return _quarter_evaluate(models,days,dm,bm,details,records,legacy,context,previous,adr,depth)
+    baseline_rows=evaluate(incumbent);base=_quarter_stats(baseline_rows)
+    if base['trades']<50 or not base['wins'] or not base['losses']:raise ValueError('insufficient realized validation trades')
+    print(f'ML {q} EXISTING combined: {base}',flush=True)
+    # Fresh labels: ICT candidate outcome, primary PQS outcome, pre-Depth3 combined outcome.
+    ict_rows=[(d,list(f),int(y)) for d,_,f,y in records if d in train]
+    pqs_rows=[]
+    for d in sorted(train):
+        if not all(np.isfinite(context[d])):continue
+        for r in bm[d]:
+            f=_pqs_features(dm[d],r,bm[d],context[d],True)
+            pqs_rows.append((d,[float(f.get(c,0.)) for c in pqs_old['columns']],int(r[3]>0)))
+    d3_rows=[]
+    for r in evaluate(incumbent,{d for d in train if all(np.isfinite(context[d]))},False):
+        f=_depth3_features(r,dm[r['date']])
+        if f is not None:d3_rows.append((r['date'],[float(f.get(c,0.)) for c in _DEPTH3_COLUMNS],int(r['net']<0)))
+    sources=dict(ict=ict_rows,pqs=pqs_rows,depth3=d3_rows)
+    options={k:[incumbent[k]] for k in _QUARTER_KEYS}; audit={}
+    for k in _QUARTER_KEYS:
+        audit[k]={}
+        for method,begin in [('ROLLING',lower),('EXPANDING','2023-01-01')]:
+            data=[(x,y) for d,x,y in sources[k] if begin<=d<split]
+            if len(data)<150 or len({y for x,y in data})<2:
+                audit[k][method]={'status':'INSUFFICIENT_TRAINING'};continue
+            X=np.array([x for x,y in data]);Y=np.array([y for x,y in data])
+            kw=dict(max_iter=35,max_leaf_nodes=8,min_samples_leaf=30,l2_regularization=3,random_state=0)
+            if k=='depth3':kw=dict(max_depth=3,max_iter=len(_DEPTH3_TREES),min_samples_leaf=20,l2_regularization=2.,random_state=0)
+            clf=HistGradientBoostingClassifier(**kw).fit(X,Y)
+            if k=='ict':cols=list(range(54));lim=np.quantile(clf.predict_proba(X)[:,1],.75);meta={}
+            elif k=='pqs':cols=pqs_old['columns'];lim=pqs_old['limit'];meta={'strict':pqs_old['strict']}
+            else:cols=_DEPTH3_COLUMNS;lim=DEPTH3_THRESHOLD;meta={}
+            z=_quarter_tree(clf,cols,lim,len(X),**meta)
+            probe=X[:min(50,len(X))]
+            if not np.allclose([_pqs_predict(z,dict(zip(cols,x))) for x in probe],clf.predict_proba(probe)[:,1],atol=1e-9):raise ValueError('tree serialization mismatch')
+            candidate=dict(method=method,version=q,model=z,train_start=begin,train_end_exclusive=split)
+            trial=dict(incumbent);trial[k]=candidate
+            m=_quarter_stats(evaluate(trial));ok=_quarter_accept(base,m)
+            audit[k][method]=dict(metrics=m,accepted=ok,train_n=len(X))
+            print(f'ML {q} {k.upper()} {method}: {m} accepted={ok}',flush=True)
+            if ok:options[k].append(candidate)
+    chosen=incumbent;best=base
+    # Joint guard: independently qualifying candidates may interact. Test all eligible combinations.
+    for combo in itertools.product(*(options[k] for k in _QUARTER_KEYS)):
+        if all(v is incumbent[k] for k,v in zip(_QUARTER_KEYS,combo)):continue
+        trial=dict(zip(_QUARTER_KEYS,combo));m=_quarter_stats(evaluate(trial))
+        if _quarter_accept(base,m) and (m['pnl'],m['wins'],-m['losses'],-m['dd'])>(best['pnl'],best['wins'],-best['losses'],-best['dd']):
+            chosen=trial;best=m
+    # A quarterly snapshot is also saved for a rejection, so it is not retrained every day.
+    result=dict(schema=1,quarter=q,status='VALIDATED',end_exclusive=end,validation_start=split,
+        baseline=base,selected=best,models=chosen,comparisons=audit)
+    path=_quarter_path(q);path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(dir=path.parent,suffix='.tmp')
+    try:
+        with os.fdopen(fd,'w') as out:json.dump(result,out,allow_nan=False)
+        # Exclusive commit: no overwrite of an already approved quarter.
+        try:os.link(tmp,path)
+        except FileExistsError:pass
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+    print(f'ML {q} saved: {[(k,v["method"],v["version"]) for k,v in chosen.items()]} combined={best}',flush=True)
+    return result
+
+def _quarter_prepare_through(day,tasks,paths,workers,legacy,overlay=None):
+    if day<'2027-01-01':return
+    target=pd.Timestamp(day)
+    for start in pd.date_range('2027-01-01',target,freq='QS-JAN'):
+        _quarter_prepare(start.strftime('%Y-%m-%d'),tasks,paths,workers,legacy,overlay)
+
+
 def combined_main():
     import argparse, datetime, joblib, tempfile
     parser=argparse.ArgumentParser(description='Pullback + ICT V38 | old report format + fast selected-date replay')
@@ -5134,12 +5381,17 @@ def combined_main():
     parser.add_argument('--data-dir',type=Path,default=ROOT/'data')
     parser.add_argument('--live-workbook',type=Path,help='Completed one-day NIFTY Excel source for --date')
     parser.add_argument('--train-model',action='store_true',help='Fit 2023–2025 model and save it; no report')
+    parser.add_argument('--prepare-quarter',help='Train/compare all three models offline, e.g. 2027Q1; no trade report')
     parser.add_argument('--retrain',action='store_true',help='Ignore cached model and retrain')
     parser.add_argument('--disable-core7',action='store_true',help='Compare original PQS V3 baseline (CORE7 OFF)')
     parser.add_argument('--disable-p51',action='store_true',help='Compare without P51 post-entry protections')
     parser.add_argument('--disable-v3-fixed',action='store_true',help='Compare original CORE7/PQS V3 baseline without Selective V3')
     parser.add_argument('--disable-depth3',action='store_true',help='Disable frozen Depth3 fixed-reservation screening')
     a=parser.parse_args()
+    if a.prepare_quarter:
+        try: prepare_date=_quarter_start(a.prepare_quarter).strftime('%Y-%m-%d')
+        except ValueError as exc:parser.error(str(exc))
+        if prepare_date<'2027-01-01':parser.error('Quarterly selection begins 2027Q1')
     if a.workers<1:parser.error('--workers must be positive')
     from sync_monthly_data import sync_yearly_masters
     sync_yearly_masters(a.data_dir)
@@ -5151,7 +5403,7 @@ def combined_main():
         a.year=day.year;a.month=day.month
     if a.month and not a.year:parser.error('--month requires --year')
     paths=sorted(p for p in a.data_dir.glob('NIFTY_*_1min.csv')
-                 if p.stem.split('_')[1].isdigit() and len(p.stem.split('_')[1])==4)
+                 if p.stem.split('_')[1].isdigit() and len(p.stem.split('_')[1])==4 and int(p.stem.split('_')[1])>=2023)
     for y in (2023,2024,2025):
         if a.data_dir/f'NIFTY_{y}_1min.csv' not in paths:
             parser.error(f'Missing ICT training history: NIFTY_{y}_1min.csv')
@@ -5177,7 +5429,7 @@ def combined_main():
         except (ValueError,KeyError,OSError) as exc:parser.error(str(exc))
         if live_frame is not None:
             history,_=sessions(paths)
-            _pqs_refresh_quarter(day.isoformat(),history)
+            _quarter_prepare_through(day.isoformat(),history,paths,a.workers,_load_live_quality_model())
             _print_live_day(day,live_frame,live_source,paths)
             return
         try:day_overlay,source=_complete_day_from_workbook(day,a.data_dir,a.live_workbook)
@@ -5195,14 +5447,14 @@ def combined_main():
         d=t[0]
         return (not a.date or d==a.date) and (not a.year or d.startswith(str(a.year))) and (not a.month or int(d[5:7])==a.month)
     selected=[t for t in tasks if chosen(t)]
-    if not selected and not a.train_model:parser.error('No complete regular sessions in selected date range')
+    if not selected and not (a.train_model or a.prepare_quarter):parser.error('No complete regular sessions in selected date range')
     print(f'Loaded {len(tasks)} complete sessions; selected {len(selected)} for this run.',file=sys.stderr,flush=True)
-    for qday in sorted({t[0][:4]+'-'+str(1+3*((int(t[0][5:7])-1)//3)).zfill(2)+'-01' for t in selected}):
-        _pqs_refresh_quarter(qday,tasks)
     fingerprint=_model_fingerprint(paths)
     cache=Path(__file__).parent/'_ict_quality_model_v30301.joblib'
     bundle=None
-    if (a.date and day_overlay is not None and day in set(day_overlay.datetime.dt.date)
+    if (a.prepare_quarter or any(t[0]>='2027-01-01' for t in selected)) and cache.exists() and not (a.retrain or a.train_model):
+        bundle=_load_live_quality_model()
+    elif (a.date and day_overlay is not None and day in set(day_overlay.datetime.dt.date)
             and not (a.retrain or a.train_model)):
         bundle=_load_live_quality_model()
         print('Using trusted live ICT quality model for workbook date.',flush=True)
@@ -5214,6 +5466,14 @@ def combined_main():
                 # CORE7 changes only post-PQS reporting. Migrate from the exact supplied source backup
                 # only when its full source SHA256 and original model fingerprint both match.
                 import hashlib
+                quarterly_backup=Path(__file__).parent/'backtest_before_unified_quarterly.py'
+                if quarterly_backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,quarterly_backup):
+                    bundle=payload['bundle']
+                    print('Preserved verified legacy ICT model.',flush=True)
+                workspace_backup=Path(__file__).parent/'backtest_before_workspace_zip.py'
+                if bundle is None and workspace_backup.is_file() and payload.get('fingerprint')==_model_fingerprint(paths,workspace_backup):
+                    bundle=payload['bundle']
+                    print('Preserved verified workspace ZIP legacy ICT model.',flush=True)
                 p51_backup=Path(__file__).parent/'backtest_before_p51.py'
                 if (p51_backup.is_file() and hashlib.sha256(p51_backup.read_bytes()).hexdigest()=='009db497e755a0e0b2f1ddf158d5c9715b0a4ddfc9cc219275466225a2ebebe0'
                         and payload.get('fingerprint')==_model_fingerprint(paths,p51_backup)):
@@ -5255,7 +5515,7 @@ def combined_main():
     print('Requested report sessions:',len(selected),'Excluded invalid sessions:',excluded,flush=True)
     if bundle is None:
         print('One-time training required: 2023–2025 (model only will be cached).',file=sys.stderr,flush=True)
-        selected_days={t[0] for t in selected} if not a.train_model else set()
+        selected_days={t[0] for t in selected} if not (a.train_model or a.prepare_quarter) else set()
         batch=[t for t in tasks if t[0]<'2026' or t[0] in selected_days]
         data_map,base_map,ict,details=_replay_batch(batch,paths,a.workers,day_overlay)
         records=_quality_records(data_map,base_map,ict)
@@ -5270,14 +5530,28 @@ def combined_main():
         finally:
             if os.path.exists(tmp):os.unlink(tmp)
         print('Saved trained model:',cache.name,'Training candidates:',bundle[2],'Threshold:',bundle[1],flush=True)
-        if a.train_model:return
+        if a.train_model and not a.prepare_quarter:return
     else:
-        print('Loaded trained model; only requested sessions will be replayed.',flush=True)
+        data_map=None
+        print('Loaded trained model.',flush=True)
+    if a.prepare_quarter:
+        _quarter_prepare_through(prepare_date,tasks,paths,a.workers,bundle,day_overlay)
+        print_ml_configuration(prepare_date,'PREPARE / BACKTEST',bundle=bundle)
+        manifest=_quarter_manifest(prepare_date)
+        if not manifest or manifest['quarter']!=a.prepare_quarter:
+            raise SystemExit('Quarter not prepared; previous model fallback remains active.')
+        return
+    quarter_days=sorted({t[0][:4]+'-'+str(1+3*((int(t[0][5:7])-1)//3)).zfill(2)+'-01' for t in selected})
+    if quarter_days:
+        _quarter_prepare_through(quarter_days[-1],tasks,paths,a.workers,bundle,day_overlay)
+    for qday in quarter_days:
+        print_ml_configuration(qday,"BACKTEST",CORE7_BACKTEST_ENABLED and not a.disable_core7,P51_ENABLED and not a.disable_p51,V3_FIXED_BACKTEST_ENABLED and not a.disable_v3_fixed,not a.disable_depth3,bundle)
+    if data_map is None:
         data_map,base_map,ict,details=_replay_batch(selected,paths,a.workers,day_overlay)
         records=_quality_records(data_map,base_map,ict)
     days={t[0] for t in selected}
     records=[r for r in records if r[0] in days]
-    extra,ict_details=_apply_quality(records,base_map,data_map,bundle)
+    extra,ict_details=_quarter_apply_quality(records,base_map,data_map,bundle)
     # Separate fixed-schedule quality veto: ICT uses the original primary stream.
     actual,actual_details,blocked=_pqs_report_filter(base_map,data_map,details,_pqs_context_from_tasks(tasks),days)
     removed=[r for d in days for r in base_map[d] if (d,*r[:3]) in blocked]
@@ -5315,7 +5589,13 @@ if __name__=='__main__':
         end=report.find('Terminal report only; the fitted model may be saved locally (no cached trade results).',start)
         if start>=0 and end>=0:
             end=report.find('\n',end)
+            config=False
             for line in report[:start].splitlines():
+                if line.startswith('========== ML MODEL CONFIGURATION'):config=True
+                if config:
+                    print(line)
+                    if line.startswith('============================================'):config=False
+                    continue
                 if line.startswith(('RULE_EXIT_BACKTEST','RULE_STATS','R3 PREMIUM COVERAGE','R1-R4 + X1-X6')):print(line)
             print(report[start:end if end>=0 else None].rstrip())
         else:

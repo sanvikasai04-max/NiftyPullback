@@ -5,7 +5,7 @@ run by default through the shared backtest engine. Maximum two ICT entries/day,
 only one active position. No new runtime flags.
 PQS V3 fixed-schedule primary scoring enabled in shared backtest.py; do not trade blocked virtual positions.
 The standalone shadow evaluator uses completed bars and a separately observed open.
-Keep yearly data CSVs current for prior-session volatility. Models through 2026Q4.
+Keep yearly data CSVs current for prior-session volatility. Unified quarterly model snapshots shared with backtest; background preparation, no fitting in minute loop.
 """
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -22,6 +22,33 @@ sys.path.insert(0,str(ROOT/'backtest'))
 import backtest as engine
 IST=ZoneInfo('Asia/Kolkata')
 _ICT_BUNDLE=None
+_QUARTER_JOB=None
+_QUARTER_ATTEMPT=None
+
+def _ensure_quarter_prepared(day):
+    """Start a detached offline preparation once per day if today's quarter is missing.
+    Today's inference stays pinned to the incumbent; activate a completed snapshot next session.
+    """
+    global _QUARTER_JOB,_QUARTER_ATTEMPT
+    if day<'2027-01-01' or day!=datetime.now(IST).date().isoformat():return
+    q=engine._pqs_quarter(day)
+    manifest=engine._quarter_manifest(day)
+    if manifest and manifest['quarter']==q:return
+    if _QUARTER_ATTEMPT==day or (_QUARTER_JOB is not None and _QUARTER_JOB.poll() is None):return
+    _QUARTER_ATTEMPT=day
+    import subprocess
+    try:
+        directory=engine._quarter_path(q).parent
+        directory.mkdir(parents=True,exist_ok=True)
+        log=directory/f'{q}.prepare.log'
+        with log.open('a',encoding='utf-8') as out:
+            _QUARTER_JOB=subprocess.Popen([sys.executable,'-B',str(ROOT/'backtest'/'backtest.py'),
+                '--prepare-quarter',q,'--workers','1'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL)
+        print(f'ML {q}: offline preparation launched; existing models stay active for this session. Log: {log}',file=sys.stderr,flush=True)
+    except OSError as exc:
+        print(f'ML {q}: preparation could not launch; existing models retained: {exc}',file=sys.stderr,flush=True)
+
 
 def encode(obj):
     if hasattr(obj,'item'):return obj.item()
@@ -40,6 +67,13 @@ def decision(completed, opening, previous, profile=engine.PROFILE,options=engine
     if ts.tzinfo is not None:ts=ts.tz_convert('Asia/Kolkata').tz_localize(None)
     if not math.isfinite(price) or price<=0 or ts!=ts.floor('min'):raise ValueError('Invalid current-minute opening price')
     if ts.strftime('%H:%M')<'09:15' or ts.strftime('%H:%M')>'15:29':raise ValueError('Outside regular session')
+    day=ts.strftime('%Y-%m-%d')
+    if profile!='CORE':
+        if day not in engine._QUARTER_DAY_PIN:
+            engine._QUARTER_DAY_PIN.clear();engine._QUARTER_PIN_MANIFEST.clear()
+            engine._QUARTER_PIN_MANIFEST[day]=engine._quarter_manifest(day)
+            engine._QUARTER_DAY_PIN[day]=engine._quarter_models(day)
+        _ensure_quarter_prepared(day)
     if completed.empty:
         if ts.strftime('%H:%M')!='09:15':raise ValueError('Missing completed bars from 09:15')
         return dict(profile=profile,mode='SHADOW_ONLY',as_of=str(ts),actions=[],position=None)
@@ -137,7 +171,12 @@ def main():
         try:
             _ICT_BUNDLE=engine._load_live_quality_model()
             engine._pqs_models()
-            engine._pqs_live_context(datetime.now(IST).date().isoformat())
+            today=datetime.now(IST).date().isoformat()
+            engine._QUARTER_PIN_MANIFEST[today]=engine._quarter_manifest(today)
+            engine._QUARTER_DAY_PIN[today]=engine._quarter_models(today)
+            engine.print_ml_configuration(today,'LIVE / PAPER',bundle=_ICT_BUNDLE)
+            _ensure_quarter_prepared(today)
+            engine._pqs_live_context(today)
         except (ValueError,OSError,KeyError,RuntimeError) as exc:
             print('PQS startup context pending:',exc,file=sys.stderr,flush=True)
     seen=set();announced=set();last_error=None;last_minute=None
